@@ -8,6 +8,49 @@ linters:
     - noctx
     - nilerr
     - unconvert
+    - depguard
+  settings:
+    depguard:
+      rules:
+        cli-autonome:
+          list-mode: lax
+          files:
+            - "**/cmd/bw/**"
+          deny:
+            - pkg: github.com/malo-42/benchwatch/internal/store
+              desc: bw runs without a server or Docker
+            - pkg: github.com/malo-42/benchwatch/internal/queue
+              desc: bw runs without a server or Docker
+            - pkg: github.com/malo-42/benchwatch/internal/httpapi
+              desc: bw runs without a server or Docker
+            - pkg: github.com/malo-42/benchwatch/internal/sandbox
+              desc: bw runs without a server or Docker
+            - pkg: github.com/malo-42/benchwatch/internal/config
+              desc: bw runs without a server or Docker
+        stats-pur:
+          files:
+            - "**/internal/stats/**"
+          deny:
+            - pkg: github.com/malo-42/benchwatch
+              desc: stats only depends on the standard library
+        coeur:
+          files:
+            - "**/internal/bench/**"
+            - "**/internal/stats/**"
+            - "**/internal/explain/**"
+          deny:
+            - pkg: github.com/malo-42/benchwatch/internal/store
+              desc: the core does not depend on infrastructure
+            - pkg: github.com/malo-42/benchwatch/internal/queue
+              desc: the core does not depend on infrastructure
+            - pkg: github.com/malo-42/benchwatch/internal/httpapi
+              desc: the core does not depend on infrastructure
+            - pkg: github.com/malo-42/benchwatch/internal/github
+              desc: the core does not depend on infrastructure
+            - pkg: github.com/malo-42/benchwatch/internal/sandbox
+              desc: the core does not depend on infrastructure
+            - pkg: github.com/malo-42/benchwatch/internal/config
+              desc: the core does not depend on infrastructure
 
 formatters:
   enable:

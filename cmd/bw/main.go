@@ -1,3 +1,4 @@
+// Bw compares the performance of two veresions of Go code.
 package main
 
 import (
