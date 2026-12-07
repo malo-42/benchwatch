@@ -1,0 +1,96 @@
+# benchwatch architecture
+
+## Overview
+
+benchwatch runs the Go benchmarks of a repository on every pull request and detects performance regressions with sound statistics.
+When a benchmark gets slower, it explains why by crossing compiler decisions (escape analysis, inlining) with CPU and memory profiles.
+It ships as a standalone CLI, `bw`, and as a service made of a GitHub App, an API and workers.
+
+```mermaid
+flowchart LR
+    GH[GitHub] -- webhooks --> API[cmd/api]
+    API -- checks, comments --> GH
+    API <-- jobs, results --> PG[(PostgreSQL)]
+    W[cmd/worker] <-- jobs, results --> PG
+    W -- runs code in --> D[Docker containers]
+    W -- checks, comments --> GH
+    BW[cmd/bw] -- local git repo --> BW
+```
+
+## Binaries
+
+| Binary | Role | May touch | Must not touch |
+| --- | --- | --- | --- |
+| `cmd/bw` | Compares two versions of the code locally, with no server. | Git, the Go toolchain, the local filesystem | PostgreSQL, Docker, the HTTP API |
+| `cmd/api` | Receives webhooks, serves the REST API, real-time events and the frontend. | PostgreSQL, the GitHub API | Docker, untrusted code |
+| `cmd/worker` | Takes jobs from the queue, measures, compares and explains. | PostgreSQL, Docker, the GitHub API | Incoming HTTP traffic |
+
+`cmd/api` and `cmd/worker` never call each other: they only talk through PostgreSQL.
+
+## Packages
+
+| Package | Role |
+| --- | --- |
+| `internal/bench` | Runs Go benchmarks and parses their results. |
+| `internal/stats` | Compares two series of measurements. |
+| `internal/workspace` | Prepares the code versions to compare. |
+| `internal/explain` | Finds the probable cause of a regression. |
+| `internal/github` | Talks to the GitHub API and verifies webhooks. |
+| `internal/sandbox` | Runs untrusted code in a disposable container. |
+| `internal/store` | Provides access to the database. |
+| `internal/queue` | Manages the job queue in PostgreSQL. |
+| `internal/config` | Loads and validates the configuration. |
+| `internal/httpapi` | Serves the REST API, webhooks and real-time events. |
+
+Dependency rules, enforced by `depguard` in `.golangci.yml`:
+
+- **stats-pur**: `internal/stats` only depends on the standard library.
+- **coeur**: `internal/bench`, `internal/stats` and `internal/explain` do not depend on infrastructure (`store`, `queue`, `httpapi`, `github`, `sandbox`, `config`).
+- **cli-autonome**: `cmd/bw` does not import `store`, `queue`, `httpapi`, `sandbox` or `config`, so it runs without a server or Docker.
+
+## Comparison pipeline
+
+| Step | What happens | Package |
+| --- | --- | --- |
+| 1. Versions | Resolve `main`, `.`, `pr:12`… and extract each one into a temporary directory (git worktree or copy). | `workspace` |
+| 2. Build | Compile one test binary per version with `go test -c`. | `bench` |
+| 3. Measure | Run both binaries alternately (A, B, A, B…) and parse the output. | `bench` |
+| 4. Compare | Test each benchmark with Mann-Whitney and the regression threshold. | `stats` |
+| 5. Explain | For regressions, diff compiler decisions and pprof profiles. | `explain` |
+| 6. Report | Print the verdict first, then the evidence (terminal, PR comment or check). | `cmd/bw`, `github` |
+
+## Pull request flow
+
+```mermaid
+sequenceDiagram
+    participant GH as GitHub
+    participant API as cmd/api
+    participant PG as PostgreSQL
+    participant W as cmd/worker
+    participant D as Docker
+
+    GH->>API: 1. webhook (signed pull_request event)
+    API->>API: 2. verify signature
+    API->>PG: 2. enqueue job
+    API-->>GH: 2. 202 Accepted
+    PG-->>W: 3. NOTIFY, worker takes the job
+    W->>D: 3. build and run base and PR alternately (no network)
+    D-->>W: 3. raw samples
+    W->>W: 4. compare series, verdict per benchmark
+    W->>W: 5. if regression, find probable cause
+    W->>PG: store results
+    W->>GH: 6. check (green or red) and single PR comment
+```
+
+## Security
+
+The measured code comes from strangers: a pull request can contain anything, including code that reads secrets or attacks the network.
+That is why it only runs inside a disposable container with no network (`--network none`), limited CPU, memory and processes, a read-only filesystem, a non-root user and no Linux capabilities. Dependencies are downloaded in a separate preparation step, before the network is cut.
+
+Still to do (chapter 10): implement the sandbox with the Docker SDK, guarantee container cleanup even on errors, clean orphans at worker startup, and require maintainer approval for pull requests from forks.
+
+## Decisions
+
+- [ADR 0001: PostgreSQL is the only channel between API and worker](adr/0001-postgresql-seul-canal.md)
+- [ADR 0002: Regressions are judged with Mann-Whitney and a 5% threshold](adr/0002-mann-whitney.md)
+- [ADR 0003: The CLI comes first](adr/0003-cli-d-abord.md)
