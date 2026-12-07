@@ -1,0 +1,4 @@
+goos: linux
+goarch: amd64
+PASS
+ok  	example.com/a	0.010s

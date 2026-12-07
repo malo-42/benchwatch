@@ -1,0 +1,6 @@
+pkg: example.com/a
+BenchmarkOne-8   1000   52 ns/op
+pkg: example.com/b
+BenchmarkTwo-8   2000   31 ns/op
+BenchmarkCopy-8   500   2100 ns/op   487.6 MB/s
+PASS

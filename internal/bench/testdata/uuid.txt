@@ -1,0 +1,38 @@
+goos: linux
+goarch: amd64
+pkg: github.com/google/uuid
+cpu: 11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz
+BenchmarkUUID_MarshalJSON-12       	 5177479	       228.1 ns/op	      96 B/op	       2 allocs/op
+BenchmarkUUID_MarshalJSON-12       	 5196968	       231.2 ns/op	      96 B/op	       2 allocs/op
+BenchmarkUUID_UnmarshalJSON-12     	 4222875	       283.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkUUID_UnmarshalJSON-12     	 4239970	       284.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-12                  	64883883	        18.84 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-12                  	65132616	        18.51 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseBytes-12             	64301385	        18.95 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseBytes-12             	60108208	        18.58 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseBytesUnsafe-12       	63396220	        18.46 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseBytesUnsafe-12       	60428738	        18.59 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseBytesCopy-12         	31004538	        37.75 ns/op	      48 B/op	       1 allocs/op
+BenchmarkParseBytesCopy-12         	31816676	        37.88 ns/op	      48 B/op	       1 allocs/op
+BenchmarkNew-12                    	17774282	        68.67 ns/op	      16 B/op	       1 allocs/op
+BenchmarkNew-12                    	17115652	        66.23 ns/op	      16 B/op	       1 allocs/op
+BenchmarkUUID_String-12            	33954547	        35.88 ns/op	      48 B/op	       1 allocs/op
+BenchmarkUUID_String-12            	32821098	        35.46 ns/op	      48 B/op	       1 allocs/op
+BenchmarkUUID_URN-12               	32041885	        35.93 ns/op	      48 B/op	       1 allocs/op
+BenchmarkUUID_URN-12               	32994080	        36.11 ns/op	      48 B/op	       1 allocs/op
+BenchmarkParseBadLength-12         	425740885	         2.768 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseBadLength-12         	434707592	         2.743 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseLen32Truncated-12    	155544769	         7.776 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseLen32Truncated-12    	146524752	         7.823 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseLen36Corrupted-12    	64932865	        19.35 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseLen36Corrupted-12    	65315637	        18.23 ns/op	       0 B/op	       0 allocs/op
+BenchmarkUUID_New-12               	50267005	        23.89 ns/op	      16 B/op	       1 allocs/op
+BenchmarkUUID_New-12               	48121154	        24.29 ns/op	      16 B/op	       1 allocs/op
+BenchmarkUUID_NewPooled-12         	14496136	        81.88 ns/op	       0 B/op	       0 allocs/op
+BenchmarkUUID_NewPooled-12         	14708808	        82.52 ns/op	       0 B/op	       0 allocs/op
+BenchmarkUUIDs_Strings-12          	12477662	        95.28 ns/op	     128 B/op	       3 allocs/op
+BenchmarkUUIDs_Strings-12          	12481395	        96.08 ns/op	     128 B/op	       3 allocs/op
+BenchmarkNewV6WithTime-12          	10721613	       113.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNewV6WithTime-12          	10632242	       111.5 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/google/uuid	42.482s
