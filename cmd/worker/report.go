@@ -152,9 +152,13 @@ func report(r results) (title, body string, regressions int) {
 }
 
 // comment returns the comment of a pull request for the report of its
-// latest run.
-func comment(body string) string {
-	return truncate("## benchwatch\n\n"+body+"\n<sub>Updated for each new commit of the pull request.</sub>\n", github.MaxCheckText)
+// latest run, with a link to the run on the dashboard, details, if any.
+func comment(body, details string) string {
+	footer := "Updated for each new commit of the pull request."
+	if details != "" {
+		footer = "Updated for each new commit of the pull request · [details](" + details + ")"
+	}
+	return truncate("## benchwatch\n\n"+body+"\n<sub>"+footer+"</sub>\n", github.MaxCheckText)
 }
 
 // verdictTitle sums up a run in a few words: "2 regressions, 1

@@ -182,8 +182,10 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, l
 		{name: "head", sha: run.CommitSHA, dir: filepath.Join(jobDir, "head")},
 	}
 	spec := sandbox.Spec{Image: m.Image, Mounts: []string{jobDir, m.CacheDir}, Limits: m.Limits}
+	notify := func(ev store.RunEvent) { m.progress(ctx, run, ev) }
 
 	// Phase 1, with network: fetch both commits and their modules.
+	notify(store.RunEvent{Phase: store.PhaseFetching})
 	online := spec
 	online.Network, online.Env = true, sandbox.GoEnv(m.CacheDir, true)
 	goVersion, err := withSandbox(ctx, m, online, func(sb Sandbox) (string, error) {
@@ -211,12 +213,21 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, l
 	offline := spec
 	offline.Env = sandbox.GoEnv(m.CacheDir, false)
 	res, err := withSandbox(ctx, m, offline, func(sb Sandbox) (result, error) {
-		return m.bench(ctx, sb, jobDir, sides, settings, log)
+		return m.bench(ctx, sb, jobDir, sides, settings, notify, log)
 	})
 	if err != nil {
 		return err
 	}
 	return m.save(ctx, run, repo, sides[0].sha, goVersion, started, res)
+}
+
+// progress announces the phase of the measurement of run to the dashboard
+// (store.SendRunEvent). It is best effort: a lost event never fails a job.
+func (m *Measurer) progress(ctx context.Context, run store.Run, ev store.RunEvent) {
+	ev.RunID, ev.RepositoryID = run.ID, run.RepositoryID
+	if err := m.Store.SendRunEvent(ctx, ev); err != nil && ctx.Err() == nil {
+		m.Logger.Warn("progress not sent", "run", run.ID, "phase", ev.Phase, "err", err)
+	}
 }
 
 // withSandbox runs fn with a new sandbox, closed afterwards.
@@ -303,8 +314,9 @@ type result struct {
 
 // bench compiles the test binaries of the packages common to both
 // versions, measures them alternately, compares them and explains the
-// regressions.
-func (m *Measurer) bench(ctx context.Context, sb Sandbox, jobDir string, sides []side, settings store.Settings, log *slog.Logger) (result, error) {
+// regressions. notify announces each phase.
+func (m *Measurer) bench(ctx context.Context, sb Sandbox, jobDir string, sides []side, settings store.Settings, notify func(store.RunEvent), log *slog.Logger) (result, error) {
+	notify(store.RunEvent{Phase: store.PhaseCompiling})
 	runner := m.NewRunner(sb.Exec)
 	var lists [2][]string
 	for i, s := range sides {
@@ -347,6 +359,7 @@ func (m *Measurer) bench(ctx context.Context, sb Sandbox, jobDir string, sides [
 	log.Info("measuring", "packages", len(pairs), "rounds", settings.Count)
 	base, head, err := runner.Alternate(ctx, pairs, settings.Count, opts, func(round int) {
 		log.Debug("round", "n", round, "of", settings.Count)
+		notify(store.RunEvent{Phase: store.PhaseMeasuring, Round: round, Rounds: settings.Count})
 	})
 	if err != nil {
 		return result{}, failure(err)
@@ -356,6 +369,7 @@ func (m *Measurer) bench(ctx context.Context, sb Sandbox, jobDir string, sides [
 		return result{}, err
 	}
 
+	notify(store.RunEvent{Phase: store.PhaseExplaining})
 	analyzer := m.NewAnalyzer(sb.Exec)
 	why, err := analyzer.Regressions(ctx, explain.Sources{
 		BaseModule: sides[0].dir, HeadModule: sides[1].dir, Pairs: byPkg, WorkDir: filepath.Join(jobDir, "why"),

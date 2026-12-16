@@ -61,8 +61,8 @@ func TestReport(t *testing.T) {
 	if body != want {
 		t.Errorf("body:\n%s\nwant:\n%s", body, want)
 	}
-	c := comment(body)
-	if !strings.HasPrefix(c, "## benchwatch\n\n**2 regressions") || !strings.HasSuffix(c, "</sub>\n") {
+	c := comment(body, "")
+	if !strings.HasPrefix(c, "## benchwatch\n\n**2 regressions") || !strings.HasSuffix(c, "\n<sub>Updated for each new commit of the pull request.</sub>\n") {
 		t.Errorf("comment = %q", c)
 	}
 }

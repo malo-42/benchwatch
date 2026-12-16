@@ -99,7 +99,7 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 	if cfg.GitAuth() {
 		m.GitEnv = appGitEnv(app, cfg.GitHub.WebURL)
 	}
-	publisher := &Publisher{Store: st, Logger: log}
+	publisher := &Publisher{Store: st, Logger: log, PublicURL: cfg.PublicURL}
 	if app != nil {
 		publisher.Installation = app.Installation
 	} else {

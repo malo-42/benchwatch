@@ -29,6 +29,17 @@ type Publisher struct {
 	// GitHub App is configured: publications are skipped, approvals fail.
 	Installation func(ctx context.Context, installationID int64) (*github.Client, error)
 	Logger       *slog.Logger
+	// PublicURL is the origin of the dashboard, like https://bench.example.com:
+	// check runs and comments link to the page of their run. Empty: no links.
+	PublicURL string
+}
+
+// runURL returns the page of a run on the dashboard, or "".
+func (p *Publisher) runURL(id int64) string {
+	if p.PublicURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/runs/%d", p.PublicURL, id)
 }
 
 // Handle runs a publish or an approve job.
@@ -152,8 +163,11 @@ func (p *Publisher) publish(ctx context.Context, runID int64) error {
 
 // build returns what GitHub must show of the run.
 func (p *Publisher) build(ctx context.Context, q *store.Queries, run store.Run, rounds int) (publication, error) {
+	details := p.runURL(run.ID)
 	if run.Status != "done" {
-		return publication{Check: checkRun(run, rounds, "", "", 0)}, nil
+		c := checkRun(run, rounds, "", "", 0)
+		c.DetailsURL = details
+		return publication{Check: c}, nil
 	}
 	cs, err := q.ListComparisons(ctx, run.ID)
 	if err != nil {
@@ -169,13 +183,14 @@ func (p *Publisher) build(ctx context.Context, q *store.Queries, run store.Run, 
 	}
 	title, body, regressions := report(res)
 	pub := publication{Check: checkRun(run, rounds, title, body, regressions)}
+	pub.Check.DetailsURL = details
 	if run.PRNumber != nil {
 		newer, err := q.HasNewerDoneRun(ctx, store.HasNewerDoneRunParams{RepositoryID: run.RepositoryID, PRNumber: run.PRNumber, ID: run.ID})
 		if err != nil {
 			return publication{}, err
 		}
 		if !newer {
-			pub.Comment = comment(body)
+			pub.Comment = comment(body, details)
 		}
 	}
 	return pub, nil

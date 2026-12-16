@@ -48,6 +48,9 @@ type Worker struct {
 	Timeout  time.Duration // BENCHWATCH_JOB_TIMEOUT: maximum duration of a job; default 30m
 	Grace    time.Duration // BENCHWATCH_SHUTDOWN_GRACE: time given to running jobs on SIGTERM; default 30s
 	GitHub   GitHub        // the GitHub App: check runs, comments, private repositories
+	// BENCHWATCH_PUBLIC_URL: the origin of the API, like https://bench.example.com;
+	// check runs and comments link to their run on the dashboard. Default none: no links.
+	PublicURL string
 }
 
 // LoadWorker reads the configuration of the worker with getenv (os.Getenv
@@ -78,6 +81,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		Grace:    r.duration("BENCHWATCH_SHUTDOWN_GRACE", 30*time.Second),
 		GitHub:   r.github(false),
 	}
+	w.PublicURL = r.publicURL("")
 	if !strings.Contains(w.GitURL, "{owner}") || !strings.Contains(w.GitURL, "{name}") {
 		r.bad("BENCHWATCH_GIT_URL", "must contain {owner} and {name}, not %q", w.GitURL)
 	}
