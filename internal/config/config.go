@@ -1,0 +1,158 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ErrInvalid reports a configuration that cannot be used. It is wrapped
+// with the name of the variable and the reason, once per problem.
+var ErrInvalid = errors.New("config: invalid configuration")
+
+// Common is the configuration shared by the API and the worker.
+type Common struct {
+	DatabaseURL string     // DATABASE_URL, required: postgres://user:password@host:5432/name
+	LogLevel    slog.Level // BENCHWATCH_LOG_LEVEL: debug, info, warn or error; default info
+	LogFormat   string     // BENCHWATCH_LOG_FORMAT: text or json; default text
+}
+
+// Logger returns a structured logger that writes to w with the level and
+// the format of the configuration.
+func (c Common) Logger(w io.Writer) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: c.LogLevel}
+	if c.LogFormat == "json" {
+		return slog.New(slog.NewJSONHandler(w, opts))
+	}
+	return slog.New(slog.NewTextHandler(w, opts))
+}
+
+// Worker is the configuration of cmd/worker.
+type Worker struct {
+	Common
+	ID       string        // BENCHWATCH_WORKER_ID: unique among running workers; default <hostname>-<pid>
+	Workers  int           // BENCHWATCH_WORKERS: jobs run at the same time, 1 to 64; default 1, for stable measurements
+	WorkDir  string        // BENCHWATCH_WORK_DIR: absolute directory of the job checkouts; default <temp dir>/benchwatch-work
+	CacheDir string        // BENCHWATCH_CACHE_DIR: absolute directory of the Go module and build caches; default <user cache dir>/benchwatch
+	GitURL   string        // BENCHWATCH_GIT_URL: where to fetch a repository, with {owner} and {name}; default https://github.com/{owner}/{name}.git
+	Image    string        // BENCHWATCH_SANDBOX_IMAGE: the image of the containers; default golang:1.27.4
+	CPUSet   string        // BENCHWATCH_SANDBOX_CPUSET: CPUs of the containers, like 2-3; default all
+	MemoryMB int64         // BENCHWATCH_SANDBOX_MEMORY_MB: memory of a container in MiB, swap included; default 2048
+	Pids     int64         // BENCHWATCH_SANDBOX_PIDS: processes of a container; default 512
+	Timeout  time.Duration // BENCHWATCH_JOB_TIMEOUT: maximum duration of a job; default 30m
+	Grace    time.Duration // BENCHWATCH_SHUTDOWN_GRACE: time given to running jobs on SIGTERM; default 30s
+}
+
+// LoadWorker reads the configuration of the worker with getenv (os.Getenv
+// in main, a map in tests). An empty variable takes its default. Every
+// problem is reported, joined, each one wrapping ErrInvalid.
+func LoadWorker(getenv func(string) string) (Worker, error) {
+	r := reader{getenv: getenv}
+	hostname, _ := os.Hostname() // only a default: "" is replaced below
+	if hostname == "" {
+		hostname = "worker"
+	}
+	cache, _ := os.UserCacheDir()
+	if cache == "" {
+		cache = os.TempDir()
+	}
+	w := Worker{
+		Common:   r.common(),
+		ID:       r.str("BENCHWATCH_WORKER_ID", fmt.Sprintf("%s-%d", hostname, os.Getpid())),
+		Workers:  int(r.integer("BENCHWATCH_WORKERS", 1, 1, 64)),
+		WorkDir:  r.dir("BENCHWATCH_WORK_DIR", filepath.Join(os.TempDir(), "benchwatch-work")),
+		CacheDir: r.dir("BENCHWATCH_CACHE_DIR", filepath.Join(cache, "benchwatch")),
+		GitURL:   r.str("BENCHWATCH_GIT_URL", "https://github.com/{owner}/{name}.git"),
+		Image:    r.str("BENCHWATCH_SANDBOX_IMAGE", "golang:1.27.4"),
+		CPUSet:   r.str("BENCHWATCH_SANDBOX_CPUSET", ""),
+		MemoryMB: r.integer("BENCHWATCH_SANDBOX_MEMORY_MB", 2048, 64, 1<<20),
+		Pids:     r.integer("BENCHWATCH_SANDBOX_PIDS", 512, 16, 1<<16),
+		Timeout:  r.duration("BENCHWATCH_JOB_TIMEOUT", 30*time.Minute),
+		Grace:    r.duration("BENCHWATCH_SHUTDOWN_GRACE", 30*time.Second),
+	}
+	if !strings.Contains(w.GitURL, "{owner}") || !strings.Contains(w.GitURL, "{name}") {
+		r.bad("BENCHWATCH_GIT_URL", "must contain {owner} and {name}, not %q", w.GitURL)
+	}
+	return w, errors.Join(r.errs...)
+}
+
+// RepoURL returns the Git URL of the repository owner/name.
+func (w Worker) RepoURL(owner, name string) string {
+	return strings.NewReplacer("{owner}", owner, "{name}", name).Replace(w.GitURL)
+}
+
+// reader reads variables and collects the problems.
+type reader struct {
+	getenv func(string) string
+	errs   []error
+}
+
+func (r *reader) bad(name, format string, args ...any) {
+	r.errs = append(r.errs, fmt.Errorf("%w: %s %s", ErrInvalid, name, fmt.Sprintf(format, args...)))
+}
+
+func (r *reader) common() Common {
+	c := Common{
+		DatabaseURL: r.getenv("DATABASE_URL"),
+		LogFormat:   r.str("BENCHWATCH_LOG_FORMAT", "text"),
+	}
+	if c.DatabaseURL == "" {
+		r.bad("DATABASE_URL", "is required")
+	}
+	if c.LogFormat != "text" && c.LogFormat != "json" {
+		r.bad("BENCHWATCH_LOG_FORMAT", "must be text or json, not %q", c.LogFormat)
+	}
+	if level := r.getenv("BENCHWATCH_LOG_LEVEL"); level != "" {
+		if err := c.LogLevel.UnmarshalText([]byte(level)); err != nil {
+			r.bad("BENCHWATCH_LOG_LEVEL", "must be debug, info, warn or error, not %q", level)
+		}
+	}
+	return c
+}
+
+func (r *reader) str(name, def string) string {
+	if v := strings.TrimSpace(r.getenv(name)); v != "" {
+		return v
+	}
+	return def
+}
+
+func (r *reader) integer(name string, def, lo, hi int64) int64 {
+	v := r.getenv(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < lo || n > hi {
+		r.bad(name, "must be an integer between %d and %d, not %q", lo, hi, v)
+		return def
+	}
+	return n
+}
+
+func (r *reader) duration(name string, def time.Duration) time.Duration {
+	v := r.getenv(name)
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		r.bad(name, "must be a positive duration like 90s or 30m, not %q", v)
+		return def
+	}
+	return d
+}
+
+func (r *reader) dir(name, def string) string {
+	v := r.str(name, def)
+	if !filepath.IsAbs(v) {
+		r.bad(name, "must be an absolute path, not %q", v)
+	}
+	return filepath.Clean(v)
+}
