@@ -46,6 +46,17 @@ regressions 3 · improvements 0 · negligible 0 · unchanged 3 · uncertain 0
 | `bw compare v1.2.0 HEAD` | two given versions (commits, branches, tags, `HEAD~3`…) |
 | `bw compare main...my-branch` | the merge base of `my-branch` and `main` with `my-branch`, like a GitHub pull request |
 
+`bw compiler [base] [head]` takes the same versions and shows the compiler decisions (escape analysis, inlining) that changed between them:
+
+```console
+$ bw compiler
+-  panier.go:7   Total  inline    cost 20
++  panier.go:9   Total  noinline  function too complex: cost 92 exceeds budget 80
++  panier.go:13  Total  escape    l.Qte escapes to heap
+
+3 decision(s) changed
+```
+
 Each version is extracted into a temporary directory (`git worktree` for a commit, a copy for the current files). Your working directory is never modified, and temporary directories are always removed, even on error or Ctrl+C.
 
 | Option | Default | Meaning |
@@ -70,9 +81,10 @@ Exit codes: `0` no regression, `1` at least one regression (handy to fail a CI j
 | --- | --- |
 | `internal/workspace` | Resolves versions with Git and extracts them into temporary directories. |
 | `internal/bench` | Compiles test binaries once (`go test -c`), runs base and head alternately with a guaranteed timeout, parses the results and computes verdicts. |
+| `internal/explain` | Reads the escape analysis and inlining decisions of the compiler and finds the ones that changed. |
 | `internal/stats` | Medians, exact confidence intervals and an exact Mann-Whitney U test. Results match `benchstat` digit for digit. |
 
-More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
+More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
 
 ## Development
 

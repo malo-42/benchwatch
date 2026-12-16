@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `bw compiler [base] [head]`: shows the escape analysis and inlining decisions that changed between two versions, as a table or JSON.
+- `internal/explain`: `CompilerLog` and `ReadDecisions` read the JSON log of the compiler (`-gcflags=-json`), `Funcs` attaches each decision to its function with `go/ast`, and `DiffBy`, a generic multiset diff, powers `DiffDecisions`.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
