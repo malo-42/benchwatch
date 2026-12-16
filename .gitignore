@@ -4,3 +4,4 @@
 *.out
 *.prof
 .env
+/web/node_modules/

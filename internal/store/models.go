@@ -87,6 +87,7 @@ type Run struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	StartedAt    *time.Time `json:"started_at"`
 	FinishedAt   *time.Time `json:"finished_at"`
+	CommittedAt  *time.Time `json:"committed_at"`
 }
 
 type Sample struct {

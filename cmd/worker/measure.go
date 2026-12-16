@@ -155,9 +155,10 @@ func (m *Measurer) prepareRun(ctx context.Context, id int64) (store.Run, error) 
 
 // side is one version of a job.
 type side struct {
-	name string // base or head
-	sha  string
-	dir  string // module directory
+	name      string // base or head
+	sha       string
+	dir       string     // module directory
+	committed *time.Time // date of the commit, read by prepare; nil if unknown
 }
 
 // measure does the work of a run that is queued. With mergeBase, the base
@@ -182,8 +183,10 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, l
 		{name: "head", sha: run.CommitSHA, dir: filepath.Join(jobDir, "head")},
 	}
 	spec := sandbox.Spec{Image: m.Image, Mounts: []string{jobDir, m.CacheDir}, Limits: m.Limits}
+	notify := func(ev store.RunEvent) { m.progress(ctx, run, ev) }
 
 	// Phase 1, with network: fetch both commits and their modules.
+	notify(store.RunEvent{Phase: store.PhaseFetching})
 	online := spec
 	online.Network, online.Env = true, sandbox.GoEnv(m.CacheDir, true)
 	goVersion, err := withSandbox(ctx, m, online, func(sb Sandbox) (string, error) {
@@ -194,7 +197,7 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, l
 	}
 	started := time.Now()
 	err = m.Store.Tx(ctx, func(q *store.Queries) error {
-		_, err := q.StartRun(ctx, store.StartRunParams{ID: run.ID, GoVersion: goVersion, BaseSHA: &sides[0].sha})
+		_, err := q.StartRun(ctx, store.StartRunParams{ID: run.ID, GoVersion: goVersion, BaseSHA: &sides[0].sha, CommittedAt: sides[1].committed})
 		if errors.Is(err, store.ErrNotFound) {
 			return errNoWork // cancelled by a newer commit in the meantime
 		}
@@ -211,12 +214,21 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, l
 	offline := spec
 	offline.Env = sandbox.GoEnv(m.CacheDir, false)
 	res, err := withSandbox(ctx, m, offline, func(sb Sandbox) (result, error) {
-		return m.bench(ctx, sb, jobDir, sides, settings, log)
+		return m.bench(ctx, sb, jobDir, sides, settings, notify, log)
 	})
 	if err != nil {
 		return err
 	}
-	return m.save(ctx, run, repo, sides[0].sha, goVersion, started, res)
+	return m.save(ctx, run, repo, sides[0], goVersion, started, res)
+}
+
+// progress announces the phase of the measurement of run to the dashboard
+// (store.SendRunEvent). It is best effort: a lost event never fails a job.
+func (m *Measurer) progress(ctx context.Context, run store.Run, ev store.RunEvent) {
+	ev.RunID, ev.RepositoryID = run.ID, run.RepositoryID
+	if err := m.Store.SendRunEvent(ctx, ev); err != nil && ctx.Err() == nil {
+		m.Logger.Warn("progress not sent", "run", run.ID, "phase", ev.Phase, "err", err)
+	}
 }
 
 // withSandbox runs fn with a new sandbox, closed afterwards.
@@ -280,9 +292,19 @@ func (m *Measurer) prepare(ctx context.Context, sb Sandbox, repo store.Repositor
 	if sides[0].sha == sides[1].sha {
 		return "", queue.Permanent(fmt.Errorf("nothing to compare: the base is the commit %s itself", sides[1].sha))
 	}
-	for _, s := range sides {
+	for i, s := range sides {
 		if _, err := git("worktree", "add", "--quiet", "--detach", s.dir, s.sha); err != nil {
 			return "", err
+		}
+		// The date of the commit orders the history of the benchmarks. A
+		// date that cannot be read only leaves the run in the order of
+		// its measurement.
+		if out, err := git("show", "--no-patch", "--format=%cI", s.sha); err != nil {
+			log.Warn("commit date not read", "commit", s.sha, "err", err)
+		} else if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err != nil {
+			log.Warn("commit date not read", "commit", s.sha, "err", err)
+		} else {
+			sides[i].committed = &t
 		}
 		if _, err := os.Stat(filepath.Join(s.dir, "go.mod")); err != nil {
 			return "", queue.Permanent(fmt.Errorf("%s (%s) is not a Go module: no go.mod at the root", s.name, s.sha))
@@ -303,8 +325,9 @@ type result struct {
 
 // bench compiles the test binaries of the packages common to both
 // versions, measures them alternately, compares them and explains the
-// regressions.
-func (m *Measurer) bench(ctx context.Context, sb Sandbox, jobDir string, sides []side, settings store.Settings, log *slog.Logger) (result, error) {
+// regressions. notify announces each phase.
+func (m *Measurer) bench(ctx context.Context, sb Sandbox, jobDir string, sides []side, settings store.Settings, notify func(store.RunEvent), log *slog.Logger) (result, error) {
+	notify(store.RunEvent{Phase: store.PhaseCompiling})
 	runner := m.NewRunner(sb.Exec)
 	var lists [2][]string
 	for i, s := range sides {
@@ -347,6 +370,7 @@ func (m *Measurer) bench(ctx context.Context, sb Sandbox, jobDir string, sides [
 	log.Info("measuring", "packages", len(pairs), "rounds", settings.Count)
 	base, head, err := runner.Alternate(ctx, pairs, settings.Count, opts, func(round int) {
 		log.Debug("round", "n", round, "of", settings.Count)
+		notify(store.RunEvent{Phase: store.PhaseMeasuring, Round: round, Rounds: settings.Count})
 	})
 	if err != nil {
 		return result{}, failure(err)
@@ -356,6 +380,7 @@ func (m *Measurer) bench(ctx context.Context, sb Sandbox, jobDir string, sides [
 		return result{}, err
 	}
 
+	notify(store.RunEvent{Phase: store.PhaseExplaining})
 	analyzer := m.NewAnalyzer(sb.Exec)
 	why, err := analyzer.Regressions(ctx, explain.Sources{
 		BaseModule: sides[0].dir, HeadModule: sides[1].dir, Pairs: byPkg, WorkDir: filepath.Join(jobDir, "why"),
@@ -413,10 +438,10 @@ func (m *Measurer) markModified(ctx context.Context, runner Runner, sides []side
 // save stores the base run, the samples of both runs, the comparisons with
 // their causes, marks the run done and enqueues its publication, in one
 // transaction.
-func (m *Measurer) save(ctx context.Context, run store.Run, repo store.Repository, baseSHA, goVersion string, started time.Time, res result) error {
+func (m *Measurer) save(ctx context.Context, run store.Run, repo store.Repository, base side, goVersion string, started time.Time, res result) error {
 	return m.Store.Tx(ctx, func(q *store.Queries) error {
 		baseRun, err := q.RecordRun(ctx, store.RecordRunParams{
-			RepositoryID: repo.ID, CommitSHA: baseSHA, GoVersion: goVersion, StartedAt: &started,
+			RepositoryID: repo.ID, CommitSHA: base.sha, GoVersion: goVersion, StartedAt: &started, CommittedAt: base.committed,
 		})
 		if err != nil {
 			return err

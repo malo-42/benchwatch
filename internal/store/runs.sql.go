@@ -13,7 +13,7 @@ import (
 const approveRun = `-- name: ApproveRun :one
 UPDATE runs SET status = 'queued'
 WHERE id = $1 AND status = 'waiting'
-RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at
 `
 
 // ApproveRun puts a waiting run in the queue. No row: the run is not
@@ -33,6 +33,7 @@ func (q *Queries) ApproveRun(ctx context.Context, id int64) (Run, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }
@@ -82,7 +83,7 @@ func (q *Queries) CancelRuns(ctx context.Context, arg CancelRunsParams) ([]int64
 const createRun = `-- name: CreateRun :one
 INSERT INTO runs (repository_id, commit_sha, base_sha, pr_number)
 VALUES ($1, $2, $3, $4)
-RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at
 `
 
 type CreateRunParams struct {
@@ -112,6 +113,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }
@@ -119,7 +121,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 const createWaitingRun = `-- name: CreateWaitingRun :one
 INSERT INTO runs (repository_id, commit_sha, base_sha, pr_number, status)
 VALUES ($1, $2, $3, $4, 'waiting')
-RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at
 `
 
 type CreateWaitingRunParams struct {
@@ -150,12 +152,13 @@ func (q *Queries) CreateWaitingRun(ctx context.Context, arg CreateWaitingRunPara
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }
 
 const findRun = `-- name: FindRun :one
-SELECT id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at FROM runs
+SELECT id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at FROM runs
 WHERE repository_id = $1 AND commit_sha = $2
   AND pr_number IS NOT DISTINCT FROM $3::integer
   AND status NOT IN ('failed', 'cancelled')
@@ -187,6 +190,7 @@ func (q *Queries) FindRun(ctx context.Context, arg FindRunParams) (Run, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }
@@ -195,7 +199,7 @@ const finishRun = `-- name: FinishRun :one
 UPDATE runs
 SET status = $1, error = $2, started_at = coalesce(started_at, now()), finished_at = now()
 WHERE id = $3 AND status IN ('queued', 'running') AND $1::text IN ('done', 'failed')
-RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at
 `
 
 type FinishRunParams struct {
@@ -221,12 +225,13 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (Run, erro
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at FROM runs WHERE id = $1
+SELECT id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at FROM runs WHERE id = $1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id int64) (Run, error) {
@@ -244,6 +249,7 @@ func (q *Queries) GetRun(ctx context.Context, id int64) (Run, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }
@@ -272,7 +278,7 @@ func (q *Queries) HasNewerDoneRun(ctx context.Context, arg HasNewerDoneRunParams
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at FROM runs
+SELECT id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at FROM runs
 WHERE repository_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) < ($2::timestamptz, $3::bigint))
@@ -315,6 +321,7 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.CommittedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -327,9 +334,9 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 }
 
 const recordRun = `-- name: RecordRun :one
-INSERT INTO runs (repository_id, commit_sha, status, go_version, started_at, finished_at)
-VALUES ($1, $2, 'done', $3, $4, now())
-RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+INSERT INTO runs (repository_id, commit_sha, status, go_version, started_at, finished_at, committed_at)
+VALUES ($1, $2, 'done', $3, $4, now(), $5)
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at
 `
 
 type RecordRunParams struct {
@@ -337,6 +344,7 @@ type RecordRunParams struct {
 	CommitSHA    string     `json:"commit_sha"`
 	GoVersion    string     `json:"go_version"`
 	StartedAt    *time.Time `json:"started_at"`
+	CommittedAt  *time.Time `json:"committed_at"`
 }
 
 // RecordRun stores a run measured as part of another one, like the base of
@@ -347,6 +355,7 @@ func (q *Queries) RecordRun(ctx context.Context, arg RecordRunParams) (Run, erro
 		arg.CommitSHA,
 		arg.GoVersion,
 		arg.StartedAt,
+		arg.CommittedAt,
 	)
 	var i Run
 	err := row.Scan(
@@ -361,6 +370,7 @@ func (q *Queries) RecordRun(ctx context.Context, arg RecordRunParams) (Run, erro
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }
@@ -369,7 +379,7 @@ const resetRun = `-- name: ResetRun :one
 UPDATE runs
 SET status = 'queued', started_at = NULL, go_version = '', error = ''
 WHERE id = $1 AND status = 'running'
-RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at
 `
 
 // ResetRun puts a running run back in the queue, for a new attempt. No row:
@@ -389,6 +399,7 @@ func (q *Queries) ResetRun(ctx context.Context, id int64) (Run, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }
@@ -396,22 +407,29 @@ func (q *Queries) ResetRun(ctx context.Context, id int64) (Run, error) {
 const startRun = `-- name: StartRun :one
 UPDATE runs
 SET status = 'running', started_at = now(), go_version = $1,
-    base_sha = coalesce($2, base_sha)
-WHERE id = $3 AND status = 'queued'
-RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+    base_sha = coalesce($2, base_sha),
+    committed_at = coalesce($3, committed_at)
+WHERE id = $4 AND status = 'queued'
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at, committed_at
 `
 
 type StartRunParams struct {
-	GoVersion string  `json:"go_version"`
-	BaseSHA   *string `json:"base_sha"`
-	ID        int64   `json:"id"`
+	GoVersion   string     `json:"go_version"`
+	BaseSHA     *string    `json:"base_sha"`
+	CommittedAt *time.Time `json:"committed_at"`
+	ID          int64      `json:"id"`
 }
 
 // StartRun moves a queued run to running. base_sha, if given, replaces the
-// base: the merge base that the worker found. No row: the run is not
-// queued.
+// base: the merge base that the worker found. committed_at is the date of
+// the commit, if the worker could read it. No row: the run is not queued.
 func (q *Queries) StartRun(ctx context.Context, arg StartRunParams) (Run, error) {
-	row := q.db.QueryRow(ctx, startRun, arg.GoVersion, arg.BaseSHA, arg.ID)
+	row := q.db.QueryRow(ctx, startRun,
+		arg.GoVersion,
+		arg.BaseSHA,
+		arg.CommittedAt,
+		arg.ID,
+	)
 	var i Run
 	err := row.Scan(
 		&i.ID,
@@ -425,6 +443,7 @@ func (q *Queries) StartRun(ctx context.Context, arg StartRunParams) (Run, error)
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.CommittedAt,
 	)
 	return i, err
 }

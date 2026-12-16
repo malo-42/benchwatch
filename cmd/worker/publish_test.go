@@ -209,15 +209,18 @@ func wantRequests(t *testing.T, got []string, want ...string) {
 
 func TestPublishLifecycle(t *testing.T) {
 	f := newPublishFixture(t)
+	f.p.PublicURL = "https://bench.example"
 	ctx := t.Context()
 	run := f.newRun(t, 'a', 7)
+	details := fmt.Sprintf("https://bench.example/runs/%d", run.ID)
 
 	if err := f.publish(t, run.ID); err != nil {
 		t.Fatal(err)
 	}
 	wantRequests(t, f.gh.take(), "POST /repos/acme/parser/check-runs")
 	c := f.check(1)
-	if c["status"] != "queued" || c["head_sha"] != run.CommitSHA || c["name"] != "benchwatch" || c["external_id"] != fmt.Sprint(run.ID) || title(c) != "Queued" {
+	if c["status"] != "queued" || c["head_sha"] != run.CommitSHA || c["name"] != "benchwatch" || c["external_id"] != fmt.Sprint(run.ID) ||
+		title(c) != "Queued" || c["details_url"] != details {
 		t.Errorf("queued check = %v", c)
 	}
 
@@ -255,8 +258,12 @@ func TestPublishLifecycle(t *testing.T) {
 			t.Errorf("summary does not contain %q:\n%s", want, summary(c))
 		}
 	}
-	if len(f.gh.comments) != 1 || !strings.HasPrefix(f.gh.comments[0].Body, github.Marker+"\n## benchwatch\n\n**1 regression, 1 improvement**") {
+	if len(f.gh.comments) != 1 || !strings.HasPrefix(f.gh.comments[0].Body, github.Marker+"\n## benchwatch\n\n**1 regression, 1 improvement**") ||
+		!strings.HasSuffix(f.gh.comments[0].Body, "<sub>Updated for each new commit of the pull request · [details]("+details+")</sub>\n") {
 		t.Errorf("comments = %+v", f.gh.comments)
+	}
+	if c["details_url"] != details {
+		t.Errorf("details_url %v", c["details_url"])
 	}
 	if err := f.publish(t, run.ID); err != nil {
 		t.Fatal(err)

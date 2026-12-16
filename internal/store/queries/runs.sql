@@ -8,11 +8,12 @@ SELECT * FROM runs WHERE id = @id;
 
 -- name: StartRun :one
 -- StartRun moves a queued run to running. base_sha, if given, replaces the
--- base: the merge base that the worker found. No row: the run is not
--- queued.
+-- base: the merge base that the worker found. committed_at is the date of
+-- the commit, if the worker could read it. No row: the run is not queued.
 UPDATE runs
 SET status = 'running', started_at = now(), go_version = @go_version,
-    base_sha = coalesce(sqlc.narg(base_sha), base_sha)
+    base_sha = coalesce(sqlc.narg(base_sha), base_sha),
+    committed_at = coalesce(sqlc.narg(committed_at), committed_at)
 WHERE id = @id AND status = 'queued'
 RETURNING *;
 
@@ -45,8 +46,8 @@ RETURNING *;
 -- name: RecordRun :one
 -- RecordRun stores a run measured as part of another one, like the base of
 -- a pull request measured alternately with its head: it is done at once.
-INSERT INTO runs (repository_id, commit_sha, status, go_version, started_at, finished_at)
-VALUES (@repository_id, @commit_sha, 'done', @go_version, @started_at, now())
+INSERT INTO runs (repository_id, commit_sha, status, go_version, started_at, finished_at, committed_at)
+VALUES (@repository_id, @commit_sha, 'done', @go_version, @started_at, now(), sqlc.narg(committed_at))
 RETURNING *;
 
 -- name: CreateWaitingRun :one

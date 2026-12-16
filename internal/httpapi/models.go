@@ -84,31 +84,36 @@ func zeroIfNaN(f float64) float64 {
 
 // Benchmark is a benchmark of a repository with its latest measurement.
 type Benchmark struct {
-	Package    string    `json:"package"`
-	Name       string    `json:"name"`
-	RunID      int64     `json:"run_id"`
-	CommitSHA  string    `json:"commit_sha"`
-	MeasuredAt time.Time `json:"measured_at"`
+	Package     string     `json:"package"`
+	Name        string     `json:"name"`
+	RunID       int64      `json:"run_id"`
+	CommitSHA   string     `json:"commit_sha"`
+	CommittedAt *time.Time `json:"committed_at"` // nil when the worker could not read it
+	MeasuredAt  time.Time  `json:"measured_at"`
 	Medians
 }
 
 func benchmarkJSON(b store.ListBenchmarksRow) Benchmark {
 	return Benchmark{
-		Package: b.Package, Name: b.Benchmark, RunID: b.RunID, CommitSHA: b.CommitSHA, MeasuredAt: b.MeasuredAt,
+		Package: b.Package, Name: b.Benchmark, RunID: b.RunID, CommitSHA: b.CommitSHA, CommittedAt: b.CommittedAt, MeasuredAt: b.MeasuredAt,
 		Medians: mediansJSON(b.NsPerOp, b.BytesPerOp, b.AllocsPerOp),
 	}
 }
 
-// Point is one measurement in the history of a benchmark.
+// Point is the measurement of one commit in the history of a benchmark.
 type Point struct {
-	RunID      int64     `json:"run_id"`
-	CommitSHA  string    `json:"commit_sha"`
-	MeasuredAt time.Time `json:"measured_at"`
+	RunID       int64      `json:"run_id"`
+	CommitSHA   string     `json:"commit_sha"`
+	CommittedAt *time.Time `json:"committed_at"` // nil when the worker could not read it
+	MeasuredAt  time.Time  `json:"measured_at"`
 	Medians
 }
 
 func pointJSON(p store.BenchmarkHistoryRow) Point {
-	return Point{RunID: p.RunID, CommitSHA: p.CommitSHA, MeasuredAt: p.MeasuredAt, Medians: mediansJSON(p.NsPerOp, p.BytesPerOp, p.AllocsPerOp)}
+	return Point{
+		RunID: p.RunID, CommitSHA: p.CommitSHA, CommittedAt: p.CommittedAt, MeasuredAt: p.MeasuredAt,
+		Medians: mediansJSON(p.NsPerOp, p.BytesPerOp, p.AllocsPerOp),
+	}
 }
 
 // Run is one execution of benchwatch on a commit.

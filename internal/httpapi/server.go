@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	_ "embed"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"time"
@@ -24,6 +25,10 @@ type Config struct {
 	// The GitHub App. Without it, webhooks and sign-in answer 503.
 	WebhookSecret []byte        // secret of the webhook, to check the signature of the deliveries
 	OAuth         *github.OAuth // signs users in with GitHub
+
+	// Web holds the files of the dashboard (web.Dist()), served on every
+	// path outside the API. nil: no dashboard.
+	Web fs.FS
 }
 
 // DefaultRequestTimeout bounds the work of one API request, database
@@ -38,6 +43,7 @@ type Server struct {
 	limiter *limiter
 	cop     *http.CrossOriginProtection
 	mux     *http.ServeMux
+	hub     *hub // the events of the runs, for the event streams
 }
 
 // New returns the API backed by st.
@@ -50,6 +56,7 @@ func New(st *store.Store, cfg Config, log *slog.Logger) *Server {
 		limiter: newLimiter(cfg.RateLimit, cfg.RateBurst),
 		cop:     http.NewCrossOriginProtection(),
 		mux:     http.NewServeMux(),
+		hub:     newHub(st, log),
 	}
 	s.cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, s.log, errorf(http.StatusForbidden, CodeForbidden, "cross-origin requests are not allowed"))
@@ -68,6 +75,7 @@ const (
 	limited               // anyone, rate limited
 	signed                // a session, rate limited, protected from cross-origin requests
 	hook                  // GitHub, which signs its deliveries; not rate limited
+	stream                // like signed, without the request timeout: a long-lived stream
 )
 
 type route struct {
@@ -99,6 +107,7 @@ func (s *Server) routes() []route {
 		{"POST", "/api/repos/{id}/runs", signed, s.createRun},
 		{"GET", "/api/runs/{id}", signed, s.getRun},
 		{"GET", "/api/comparisons/{id}", signed, s.getComparison},
+		{"GET", "/api/runs/{id}/events", stream, s.runEvents},
 	}
 }
 
@@ -116,26 +125,36 @@ func (s *Server) wrap(rt route) http.Handler {
 			writeError(w, r, s.log, err)
 		}
 	})
-	if rt.access == signed {
+	switch rt.access {
+	case signed:
 		h = s.authenticate(h)
 		h = withTimeout(s.cfg.RequestTimeout, h)
+		h = s.cop.Handler(h)
+	case stream:
+		h = s.authenticate(h)
 		h = s.cop.Handler(h)
 	}
 	if rt.access == hook {
 		h = withTimeout(s.cfg.RequestTimeout, h)
 	}
-	if rt.access == limited || rt.access == signed {
+	if rt.access == limited || rt.access == signed || rt.access == stream {
 		h = limit(s.limiter, s.cfg.TrustProxy, s.log, h)
 	}
 	return h
 }
 
 // Handler returns the handler of the whole API: every request gets an ID,
-// a log line and panic recovery, then goes to its route. A path or a method
-// that no route matches gets a JSON error, like every other error.
+// a log line and panic recovery, then goes to its route. A GET outside the
+// API that no route matches gets the dashboard, when there is one; any
+// other request that no route matches gets a JSON error, like every other
+// error.
 func (s *Server) Handler() http.Handler {
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := s.mux.Handler(r); pattern == "" {
+			if s.cfg.Web != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !apiPath(r.URL.Path) {
+				s.serveWeb(w, r)
+				return
+			}
 			s.noRoute(w, r)
 			return
 		}

@@ -27,7 +27,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 	a := API{
 		Common:     r.common(),
 		Addr:       r.str("BENCHWATCH_ADDR", ":8080"),
-		PublicURL:  strings.TrimSuffix(r.str("BENCHWATCH_PUBLIC_URL", "http://localhost:8080"), "/"),
+		PublicURL:  r.publicURL("http://localhost:8080"),
 		SessionTTL: r.duration("BENCHWATCH_SESSION_TTL", 30*24*time.Hour),
 		RateLimit:  r.float("BENCHWATCH_RATE_LIMIT", 20, 0.1, 10000),
 		RateBurst:  int(r.integer("BENCHWATCH_RATE_BURST", 40, 1, 100000)),
@@ -35,14 +35,24 @@ func LoadAPI(getenv func(string) string) (API, error) {
 		Grace:      r.duration("BENCHWATCH_SHUTDOWN_GRACE", 30*time.Second),
 		GitHub:     r.github(true),
 	}
-	if u, err := url.Parse(a.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
-		u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		r.bad("BENCHWATCH_PUBLIC_URL", "must be like https://bench.example.com, without a path, not %q", a.PublicURL)
-	}
 	if a.SessionTTL < time.Hour || a.SessionTTL > 365*24*time.Hour {
 		r.bad("BENCHWATCH_SESSION_TTL", "must be between 1h and 8760h, not %v", a.SessionTTL)
 	}
 	return a, errors.Join(r.errs...)
+}
+
+// publicURL reads BENCHWATCH_PUBLIC_URL, the origin of the API as users
+// open it: http(s)://host[:port], without a path. A final / is dropped.
+func (r *reader) publicURL(def string) string {
+	v := strings.TrimSuffix(r.str("BENCHWATCH_PUBLIC_URL", def), "/")
+	if v == "" {
+		return ""
+	}
+	if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		r.bad("BENCHWATCH_PUBLIC_URL", "must be like https://bench.example.com, without a path, not %q", v)
+	}
+	return v
 }
 
 // SecureCookies reports whether cookies must only travel over HTTPS: they

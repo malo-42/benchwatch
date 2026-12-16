@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -11,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/malo-42/benchwatch/internal/httpapi"
+	"github.com/malo-42/benchwatch/internal/store"
 	"github.com/malo-42/benchwatch/internal/store/storetest"
 )
 
@@ -38,6 +42,80 @@ func TestRunBadConfig(t *testing.T) {
 	code := run(t.Context(), func(k string) string { return env[k] }, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), "DATABASE_URL is required") || !strings.Contains(stderr.String(), "BENCHWATCH_PUBLIC_URL") {
 		t.Errorf("run with a bad configuration = %d, %q; want 2 and every problem", code, stderr.String())
+	}
+}
+
+// openStream creates a user, a repository and a queued run in the
+// database at dbURL, opens the event stream of the run on the API at base,
+// and reads it in the background. The channel is closed when the stream
+// ends.
+func openStream(t *testing.T, base, dbURL string) <-chan struct{} {
+	t.Helper()
+	ctx := t.Context()
+	st, err := store.Open(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	u, err := st.UpsertUser(ctx, store.UpsertUserParams{GitHubID: 1, Login: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, hash := httpapi.NewSessionToken()
+	if err := st.CreateSession(ctx, store.CreateSessionParams{TokenHash: hash, UserID: u.ID, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := st.UpsertRepository(ctx, store.UpsertRepositoryParams{GitHubID: 1, Owner: "acme", Name: "parser", InstallationID: 1, DefaultBranch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRepositoryAccess(ctx, store.SetRepositoryAccessParams{UserID: u.ID, RepositoryID: repo.ID, Permission: "read"}); err != nil {
+		t.Fatal(err)
+	}
+	base40 := strings.Repeat("a", 40)
+	run, err := st.CreateRun(ctx, store.CreateRunParams{RepositoryID: repo.ID, CommitSHA: strings.Repeat("b", 40), BaseSHA: &base40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/api/runs/%d/events", base, run.ID), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: httpapi.SessionCookie, Value: token})
+	resp, err := http.DefaultClient.Do(req) //nolint:bodyclose // readEvents closes it when the stream ends
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := make(chan string, 1)
+	ended := make(chan struct{})
+	go readEvents(resp.Body, first, ended)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("event stream: %d", resp.StatusCode)
+	}
+	select {
+	case ev := <-first:
+		if ev != "event: run" {
+			t.Errorf("first event %q", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no event on the stream")
+	}
+	return ended
+}
+
+// readEvents reads a stream until it ends, then closes body and ended. The
+// first event line goes to first.
+func readEvents(body io.ReadCloser, first chan<- string, ended chan<- struct{}) {
+	defer close(ended)
+	defer func() { _ = body.Close() }()
+	sc := bufio.NewScanner(body)
+	for sc.Scan() {
+		if strings.HasPrefix(sc.Text(), "event: ") {
+			select {
+			case first <- sc.Text():
+			default:
+			}
+		}
 	}
 }
 
@@ -106,15 +184,28 @@ func TestServe(t *testing.T) {
 	if code, body := send("POST", "/webhooks/github", `{"zen": "unsigned"}`); code != http.StatusUnauthorized || !strings.Contains(body, "invalid signature") {
 		t.Errorf("unsigned webhook: %d %s", code, body)
 	}
+	if code, body := get("/runs/1"); code != http.StatusOK || !strings.Contains(body, `<main id="app"`) {
+		t.Errorf("dashboard: %d %.200s", code, body)
+	}
+	if code, body := get("/api/nope"); code != http.StatusNotFound || !strings.Contains(body, `"code":"not_found"`) {
+		t.Errorf("unknown API path: %d %s", code, body)
+	}
 
+	// An open event stream does not hold the shutdown back.
+	streamEnded := openStream(t, base, env["DATABASE_URL"])
 	stop()
 	select {
 	case code := <-done:
 		if code != 0 {
 			t.Errorf("exit code %d, want 0:\n%s", code, logs.String())
 		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("the API did not stop")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the API did not stop: the event stream holds it")
+	}
+	select {
+	case <-streamEnded:
+	case <-time.After(5 * time.Second):
+		t.Error("the event stream did not end")
 	}
 	for _, want := range []string{"migrations applied", `msg="GitHub App" client_id=Iv23test webhook=https://bench.example/webhooks/github`, "msg=listening", "msg=request method=GET path=/api/me", "status=401", "shutting down", "server stopped"} {
 		if !strings.Contains(logs.String(), want) {

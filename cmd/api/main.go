@@ -1,6 +1,7 @@
 // Api serves the REST API of benchwatch (see internal/httpapi and
-// docs/api.md). With a GitHub App, it also receives the webhooks of the App
-// and signs users in with GitHub (see docs/github-app.md).
+// docs/api.md) and its dashboard, embedded in the binary (see web and
+// docs/dashboard.md). With a GitHub App, it also receives the webhooks of
+// the App and signs users in with GitHub (see docs/github-app.md).
 //
 // Configuration comes from environment variables (see internal/config):
 // DATABASE_URL is required. SIGTERM or Ctrl+C stops it gracefully: it stops
@@ -25,6 +26,7 @@ import (
 	"github.com/malo-42/benchwatch/internal/github"
 	"github.com/malo-42/benchwatch/internal/httpapi"
 	"github.com/malo-42/benchwatch/internal/store"
+	"github.com/malo-42/benchwatch/web"
 )
 
 // githubTimeout bounds each call to GitHub during a sign-in.
@@ -70,6 +72,7 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 		RateLimit:     cfg.RateLimit,
 		RateBurst:     cfg.RateBurst,
 		TrustProxy:    cfg.TrustProxy,
+		Web:           web.Dist(),
 	}
 	if gh := cfg.GitHub; gh.Enabled() {
 		apiCfg.WebhookSecret = []byte(gh.WebhookSecret)
@@ -83,6 +86,7 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 	}
 	api := httpapi.New(st, apiCfg, log)
 	srv := httpapi.NewHTTPServer(cfg.Addr, api.Handler(), log)
+	srv.RegisterOnShutdown(api.CloseStreams) // Shutdown would wait for the event streams
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.Addr)
 	if err != nil {
@@ -110,6 +114,10 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 	})
 	g.Go(func() error {
 		api.CleanSessions(gctx)
+		return nil
+	})
+	g.Go(func() error {
+		api.ListenEvents(gctx)
 		return nil
 	})
 	if err := g.Wait(); err != nil {

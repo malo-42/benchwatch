@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -233,6 +234,12 @@ func TestMeasure(t *testing.T) {
 	if err != nil || baseRun.Status != "done" || baseRun.CommitSHA != *run.BaseSHA {
 		t.Errorf("base run = %+v, %v", baseRun, err)
 	}
+	// Both runs know the date of their commit, for the history.
+	head, err := f.s.GetRun(ctx, run.ID)
+	if err != nil || head.CommittedAt == nil || baseRun.CommittedAt == nil ||
+		head.CommittedAt.Before(*baseRun.CommittedAt) || time.Since(*head.CommittedAt) > time.Hour {
+		t.Errorf("commit dates: head %v, base %v, %v", head.CommittedAt, baseRun.CommittedAt, err)
+	}
 	for _, id := range []int64{run.ID, baseRunID} {
 		samples, err := f.s.ListSamples(ctx, id)
 		if err != nil || len(samples) != 8 || samples[3].Iteration != 3 || samples[0].AllocsPerOp == nil {
@@ -365,6 +372,67 @@ func TestMeasurePublishes(t *testing.T) {
 	}
 	if n := publications(t, f.s, f.run.ID); n != 2 {
 		t.Errorf("%d publications, want 2: when the run starts and when it is done", n)
+	}
+}
+
+// TestMeasureProgress follows the events of a run while it is measured:
+// the phases that the worker sends, and the changes of status that the
+// database announces.
+func TestMeasureProgress(t *testing.T) {
+	f := newFixture(t, slowerHead)
+	ctx, cancel := context.WithCancel(t.Context())
+	var (
+		mu     sync.Mutex
+		events []string
+	)
+	ready, listened := make(chan struct{}), make(chan error, 1)
+	go func() {
+		listened <- f.s.Listen(ctx, store.RunEventsChannel, func() { close(ready) }, func(payload string) {
+			ev, err := store.ParseRunEvent(payload)
+			if err != nil || ev.RepositoryID != f.run.RepositoryID {
+				t.Errorf("event %s: %v", payload, err)
+			}
+			if ev.RunID != f.run.ID {
+				return // the run of the base commit, recorded when the head is done
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case ev.Status != "":
+				events = append(events, "status "+ev.Status)
+			case ev.Phase == store.PhaseMeasuring:
+				events = append(events, fmt.Sprintf("measuring %d/%d", ev.Round, ev.Rounds))
+			default:
+				events = append(events, ev.Phase)
+			}
+		})
+	}()
+	<-ready
+	if err := f.m.Handle(ctx, f.job); err != nil {
+		t.Fatal(err)
+	}
+	// The last notification is sent when the run is done.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		n := len(events)
+		last := ""
+		if n > 0 {
+			last = events[n-1]
+		}
+		mu.Unlock()
+		if last == "status done" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-listened; !errors.Is(err, context.Canceled) {
+		t.Errorf("Listen: %v", err)
+	}
+	want := []string{"fetching", "status running", "compiling", "measuring 1/4", "measuring 2/4", "measuring 3/4", "measuring 4/4", "explaining", "status done"}
+	if !slices.Equal(events, want) {
+		t.Errorf("events:\n%s\nwant:\n%s", strings.Join(events, "\n"), strings.Join(want, "\n"))
 	}
 }
 
