@@ -6,23 +6,115 @@ Continuous benchmarking for Go: catch performance regressions in every pull requ
 
 > **Status:** version 1.0. `bw` works on any Go repository with benchmarks, on your machine or in GitHub Actions. The service, a GitHub App that measures each pull request in containers, with its dashboard, starts with `docker compose up`.
 
+[Quick start](#quick-start) · [Usage](#usage) · [GitHub Action](#github-action) · [GitHub App and dashboard](#github-app) · [Contributing](#contributing)
+
 ## Why
 
 A performance regression almost never shows up in code review. A `string` conversion inside a loop, or a closure that makes a variable escape to the heap, is invisible when reading a diff. It is usually discovered weeks later, in production.
 
 benchwatch runs the benchmarks of both versions, decides with a real statistical test whether they differ, and points at the probable cause.
 
-## Install
+## Quick start
+
+You need Go 1.27.4 or newer and Git. Already at ease with Go benchmarks? Install `bw`, then jump to [Usage](#usage).
+
+### 1. Install bw
 
 ```sh
 go install github.com/malo-42/benchwatch/cmd/bw@latest
+bw version
 ```
 
-Requirements: Go and Git in your `PATH`. No configuration, no server. You can also download `bw` for Linux or macOS from the [releases](https://github.com/malo-42/benchwatch/releases).
+`go install` puts programs in `~/go/bin` (more precisely `$(go env GOPATH)/bin`). If your shell answers `bw: command not found`, that directory is not in your `PATH` yet. Add it, then open a new terminal:
+
+```sh
+echo 'export PATH="$PATH:$HOME/go/bin"' >> ~/.bashrc    # ~/.zshrc with zsh
+```
+
+No configuration, no server. You can also download `bw` for Linux or macOS from the [releases](https://github.com/malo-42/benchwatch/releases), or install Go itself from [go.dev/doc/install](https://go.dev/doc/install). With an older Go from your distribution, `GOTOOLCHAIN=auto go install …` fetches the Go that `bw` needs.
+
+### 2. Try it on a small project
+
+A benchmark is a function `BenchmarkXxx(b *testing.B)` in a `_test.go` file, which runs the code to measure in a `for b.Loop()` loop: `go test -bench .` runs it and prints the time of one call. Create a module with one function and its benchmark, and commit it:
+
+```sh
+mkdir hello && cd hello
+git init && go mod init example.com/hello
+cat > hello.go <<'GO'
+package hello
+
+// Greet returns a greeting for name.
+func Greet(name string) string {
+	return "Hello, " + name + "!"
+}
+GO
+cat > hello_test.go <<'GO'
+package hello
+
+import "testing"
+
+func BenchmarkGreet(b *testing.B) {
+	for b.Loop() {
+		Greet("Gopher")
+	}
+}
+GO
+git add . && git commit -m "first version"
+```
+
+Now change `Greet` the way many people would, with `fmt.Sprintf`, and do not commit:
+
+```sh
+cat > hello.go <<'GO'
+package hello
+
+import "fmt"
+
+// Greet returns a greeting for name.
+func Greet(name string) string {
+	return fmt.Sprintf("Hello, %s!", name)
+}
+GO
+bw compare
+```
+
+`bw compare` measures the last commit and your current files ten times each, alternately, which takes about half a minute here:
+
+```console
+$ bw compare
+bw: base HEAD (3a7ce5d), head . (working tree)
+bw: 1 package(s) compiled, 10 alternating rounds
+…
+VERDICT     PACKAGE  BENCHMARK  UNIT       BASE        HEAD        DELTA     P
+regression  hello    Greet-4    ns/op      13.36 ± 2%  51.22 ± 3%  +283.49%  0.000
+regression  hello    Greet-4    B/op       0 ± 0%      16 ± 0%     ?         0.000
+regression  hello    Greet-4    allocs/op  0 ± 0%      1 ± 0%      ?         0.000
+
+regressions 3 · improvements 0 · negligible 0 · unchanged 0 · uncertain 0 · modified 0
+
+Probable causes · hello Greet-4 (ns/op)
+  1. compiler · hello.go:7 · Greet: name escapes to heap
+  2. profile · 94% in fmt.Sprintf (0% before)
+  3. profile · 42% in fmt.(*pp).doPrintf (0% before)
+…
+```
+
+### 3. Read the report
+
+- **One row per benchmark and unit.** `ns/op` is the time of one call, in nanoseconds. `B/op` and `allocs/op` are the bytes and the number of memory allocations of one call.
+- **`BASE` and `HEAD`** are the medians of the ten runs of each version. `± 2%` is the width of their 95% confidence interval: a small value means stable measurements. `DELTA` is the change of the median, or `?` when the base is 0.
+- **`P`** is the p-value of the statistical test: the probability of seeing such a difference if the code had not changed. A change is a `regression` or an `improvement` only when `P` is below 0.05 and the change is at least 5%: noise alone almost never gets there.
+- **Probable causes** come from the compiler and from profiles of the benchmark. Here, `fmt.Sprintf` makes `name` escape to the heap, hence one allocation per call, and takes 94% of the time. They are clues with their evidence, not proofs.
+
+The exit code is `1` when there is a regression, which makes `bw compare` easy to use in a script or a CI job.
+
+### 4. On your own project
+
+Run `bw compare` anywhere inside a Go module that lives in a Git repository and has benchmarks: it compares your last commit with your current files. `bw compare main` compares the branch `main` with your current files. Your files are never modified: each version is measured in a temporary copy. The next section shows every way to pick the two versions.
 
 ## Usage
 
-Run `bw compare` from anywhere inside a Go module that lives in a Git repository. The verdict comes first, then the evidence:
+Run `bw compare` from anywhere inside a Go module that lives in a Git repository. The verdict comes first, then the evidence. Rows marked `~` did not change significantly:
 
 ```console
 $ bw compare
