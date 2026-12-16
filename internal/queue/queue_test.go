@@ -11,6 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/malo-42/benchwatch/internal/store"
 	"github.com/malo-42/benchwatch/internal/store/storetest"
 )
@@ -256,8 +259,9 @@ func TestPoolFailures(t *testing.T) {
 	s := storetest.New(t)
 	flaky, permanent, panicky := enqueue(t, s, "flaky", 2), enqueue(t, s, "permanent", 5), enqueue(t, s, "panic", 1)
 	var flakyRuns atomic.Int32
+	m := NewMetrics(prometheus.NewPedanticRegistry())
 	p := &Pool{
-		Queue: New(s.Queries, "w"), DB: s.Pool(), Kinds: []string{"flaky", "permanent", "panic"},
+		Queue: New(s.Queries, "w"), DB: s.Pool(), Kinds: []string{"flaky", "permanent", "panic"}, Metrics: m,
 		Backoff: func(int) time.Duration { return 0 },
 		Handler: func(ctx context.Context, job store.Job) error {
 			switch job.Kind {
@@ -283,14 +287,36 @@ func TestPoolFailures(t *testing.T) {
 	if j := job(t, s, panicky.ID); !strings.Contains(j.LastError, "handler panicked: boom") {
 		t.Errorf("panicking job = %+v", j)
 	}
+	checkJobs(t, m, map[[2]string]float64{
+		{"flaky", OutcomeRetried}: 1, {"flaky", OutcomeFailed}: 1, {"permanent", OutcomeFailed}: 1, {"panic", OutcomeFailed}: 1,
+		{"flaky", OutcomeDone}: 0,
+	})
+	if n := testutil.CollectAndCount(m.duration); n != 3 {
+		t.Errorf("durations of %d kinds, want 3", n)
+	}
+}
+
+// checkJobs checks benchwatch_jobs_total for each {kind, outcome}, and
+// that no job is left running.
+func checkJobs(t *testing.T, m *Metrics, want map[[2]string]float64) {
+	t.Helper()
+	for k, n := range want {
+		if got := testutil.ToFloat64(m.jobs.WithLabelValues(k[0], k[1])); got != n {
+			t.Errorf("jobs_total{kind=%q, outcome=%q} = %v, want %v", k[0], k[1], got, n)
+		}
+		if got := testutil.ToFloat64(m.running.WithLabelValues(k[0])); got != 0 {
+			t.Errorf("jobs_running{kind=%q} = %v after the pool stopped", k[0], got)
+		}
+	}
 }
 
 func TestPoolShutdown(t *testing.T) {
 	s := storetest.New(t)
 	quick, stuck := enqueue(t, s, "quick", 3), enqueue(t, s, "stuck", 3)
 	started := make(chan struct{}, 2)
+	m := NewMetrics(prometheus.NewRegistry())
 	p := &Pool{
-		Queue: New(s.Queries, "w"), DB: s.Pool(), Kinds: []string{"quick", "stuck"}, Workers: 2,
+		Queue: New(s.Queries, "w"), DB: s.Pool(), Kinds: []string{"quick", "stuck"}, Workers: 2, Metrics: m,
 		Grace: 300 * time.Millisecond,
 		Handler: func(ctx context.Context, job store.Job) error {
 			started <- struct{}{}
@@ -316,14 +342,16 @@ func TestPoolShutdown(t *testing.T) {
 	if j := job(t, s, stuck.ID); j.Status != "queued" || j.Attempts != 0 || j.LockedBy != nil {
 		t.Errorf("job cancelled by the shutdown = %+v, want queued with 0 attempts", j)
 	}
+	checkJobs(t, m, map[[2]string]float64{{"quick", OutcomeDone}: 1, {"stuck", OutcomeReleased}: 1})
 }
 
 func TestPoolLosesStaleJob(t *testing.T) {
 	s := storetest.New(t)
 	lost := enqueue(t, s, "slow", 3)
 	cancelled := make(chan error, 1)
+	m := NewMetrics(prometheus.NewRegistry())
 	p := &Pool{
-		Queue: New(s.Queries, "w"), DB: s.Pool(), Kinds: []string{"slow"}, Heartbeat: 50 * time.Millisecond,
+		Queue: New(s.Queries, "w"), DB: s.Pool(), Kinds: []string{"slow"}, Heartbeat: 50 * time.Millisecond, Metrics: m,
 		Handler: func(ctx context.Context, job store.Job) error {
 			// Another worker takes the job over while this one runs it.
 			if _, err := s.Pool().Exec(context.Background(), "UPDATE jobs SET locked_by = 'other' WHERE id = $1", job.ID); err != nil {
@@ -347,6 +375,9 @@ func TestPoolLosesStaleJob(t *testing.T) {
 	waitFor(t, "job left to the other worker", func() bool {
 		j := job(t, s, lost.ID)
 		return j.Status == "running" && *j.LockedBy == "other"
+	})
+	waitFor(t, "lost job counted", func() bool {
+		return testutil.ToFloat64(m.jobs.WithLabelValues("slow", OutcomeLost)) == 1
 	})
 }
 

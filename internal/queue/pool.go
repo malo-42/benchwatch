@@ -44,6 +44,7 @@ type Pool struct {
 	Grace      time.Duration                   // time given to running jobs once ctx ends; 0: DefaultGrace
 	Backoff    func(attempt int) time.Duration // delay before retrying a failed attempt; nil: Backoff
 	Logger     *slog.Logger                    // nil: slog.Default()
+	Metrics    *Metrics                        // counts and times the jobs; nil: no metrics
 }
 
 // Run runs jobs until ctx ends, then stops taking jobs, gives the running
@@ -139,6 +140,9 @@ func (p *Pool) run(ctx, jobCtx context.Context, job store.Job) {
 	log := p.Logger.With("job", job.ID, "kind", job.Kind, "attempt", job.Attempts)
 	log.Info("job started")
 	start := time.Now()
+	end := p.Metrics.start(job.Kind)
+	outcome := OutcomeLost
+	defer func() { end(outcome, time.Since(start)) }()
 
 	handlerCtx, cancel := context.WithCancelCause(jobCtx)
 	defer cancel(nil)
@@ -155,16 +159,20 @@ func (p *Pool) run(ctx, jobCtx context.Context, job store.Job) {
 		log.Warn("job lost to another worker", "elapsed", elapsed)
 		return
 	case err == nil:
+		outcome = OutcomeDone
 		serr = p.Queue.Complete(settleCtx, job)
 		log.Info("job done", "elapsed", elapsed)
 	case ctx.Err() != nil && handlerCtx.Err() != nil:
 		// Stopped by the shutdown, not failed: another worker will run it.
+		outcome = OutcomeReleased
 		serr = p.Queue.Release(settleCtx, job)
 		log.Warn("job given back", "elapsed", elapsed, "err", err)
 	case errors.Is(err, ErrPermanent) || int(job.Attempts) >= int(job.MaxAttempts):
+		outcome = OutcomeFailed
 		serr = p.Queue.Fail(settleCtx, job, err)
 		log.Error("job failed", "elapsed", elapsed, "err", err)
 	default:
+		outcome = OutcomeRetried
 		delay := p.Backoff(int(job.Attempts))
 		serr = p.Queue.Retry(settleCtx, job, delay, err)
 		log.Warn("job will be retried", "elapsed", elapsed, "in", delay, "err", err)

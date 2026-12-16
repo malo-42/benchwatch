@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +26,7 @@ const (
 	Label = "dev.benchwatch.sandbox"
 	// DefaultImage is the image used when Spec.Image is empty: the exact Go
 	// version of the project.
-	DefaultImage = "golang:1.27.4"
+	DefaultImage = "golang:1.27.5"
 	// CleanupDelay is the time given to each container removal.
 	CleanupDelay = 30 * time.Second
 	// DefaultMemory is the memory limit, swap included, when
@@ -87,11 +88,12 @@ type Limits struct {
 
 // Spec is what all the containers of a Docker have in common.
 type Spec struct {
-	Image   string   `json:"image"`        // empty: DefaultImage
-	Network bool     `json:"network"`      // true: bridge network; false: none
-	Mounts  []string `json:"mounts"`       // absolute host directories, mounted read-write at the same path
-	Env     []string `json:"env,omitzero"` // KEY=value variables of every command
-	Limits  Limits   `json:"limits"`       // the resources
+	Image   string   `json:"image"`         // empty: DefaultImage
+	Network bool     `json:"network"`       // true: bridge network; false: none
+	Mounts  []string `json:"mounts"`        // absolute host directories, mounted read-write at the same path
+	Env     []string `json:"env,omitzero"`  // KEY=value variables of every command
+	Limits  Limits   `json:"limits"`        // the resources
+	User    string   `json:"user,omitzero"` // uid:gid of the commands, numeric; empty: the user of this process
 }
 
 // Docker runs commands in disposable, isolated containers. Its Exec method
@@ -116,6 +118,11 @@ func New(ctx context.Context, spec Spec) (*Docker, error) {
 	for _, m := range spec.Mounts {
 		if !filepath.IsAbs(m) {
 			return nil, fmt.Errorf("sandbox: mount %q is not an absolute path", m)
+		}
+	}
+	if spec.User != "" {
+		if _, _, err := ParseUser(spec.User); err != nil {
+			return nil, err
 		}
 	}
 	if spec.Image == "" {
@@ -275,8 +282,9 @@ func (d *Docker) config(dir string, env []string, name string, args []string) *c
 		Cmd:        append([]string{name}, args...),
 		WorkingDir: dir,
 		Env:        append(append([]string{"HOME=/tmp"}, d.spec.Env...), env...),
-		// The current user, so that files created in the mounts are ours.
-		User:   strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
+		// The current user by default, so that files created in the
+		// mounts are ours.
+		User:   cmp.Or(d.spec.User, strconv.Itoa(os.Getuid())+":"+strconv.Itoa(os.Getgid())),
 		Labels: map[string]string{Label: "1"},
 	}
 }
@@ -329,4 +337,22 @@ func ctxOr(ctx context.Context, err error) error {
 		return ctxErr
 	}
 	return err
+}
+
+// Ping checks that the Docker daemon answers, with a client of its own
+// that it closes: the readiness check of a process that uses the sandbox.
+// Failure: ErrUnavailable, wrapped.
+func Ping(ctx context.Context) error {
+	cli, err := client.New(client.FromEnv)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	_, err = cli.Ping(ctx, client.PingOptions{})
+	if cerr := cli.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return nil
 }

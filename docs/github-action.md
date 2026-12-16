@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: malo-42/benchwatch@v0.2.0
+      - uses: malo-42/benchwatch@v1.0.0
         with:
           count: "12"
           args: -bench Parse -pkg ./internal/...

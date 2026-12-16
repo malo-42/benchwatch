@@ -1,8 +1,10 @@
 # benchwatch
 
+[![CI](https://github.com/malo-42/benchwatch/actions/workflows/ci.yml/badge.svg)](https://github.com/malo-42/benchwatch/actions/workflows/ci.yml)
+
 Continuous benchmarking for Go: catch performance regressions in every pull request and explain why a function got slower.
 
-> **Status:** `bw` v0.2 works on any Go repository with benchmarks, on your machine or in GitHub Actions. The hosted service works as a GitHub App: it measures each pull request in containers and publishes a check run and a comment. The dashboard is in progress.
+> **Status:** version 1.0. `bw` works on any Go repository with benchmarks, on your machine or in GitHub Actions. The service, a GitHub App that measures each pull request in containers, with its dashboard, starts with `docker compose up`.
 
 ## Why
 
@@ -16,7 +18,7 @@ benchwatch runs the benchmarks of both versions, decides with a real statistical
 go install github.com/malo-42/benchwatch/cmd/bw@latest
 ```
 
-Requirements: Go and Git in your `PATH`. No configuration, no server.
+Requirements: Go and Git in your `PATH`. No configuration, no server. You can also download `bw` for Linux or macOS from the [releases](https://github.com/malo-42/benchwatch/releases).
 
 ## Usage
 
@@ -146,7 +148,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: malo-42/benchwatch@v0.2.0
+      - uses: malo-42/benchwatch@v1.0.0
 ```
 
 | Input | Default | Meaning |
@@ -167,6 +169,18 @@ The API serves a dashboard: the history of each benchmark, commit after commit, 
 
 ![A run of a pull request in the dashboard](docs/images/dashboard-run.png)
 
+## Run the service
+
+On a Linux machine with Docker, three commands start PostgreSQL, the API with its dashboard, and the worker:
+
+```sh
+git clone https://github.com/malo-42/benchwatch && cd benchwatch
+cp .env.example .env   # set POSTGRES_PASSWORD
+make up                # docker compose up -d --build --wait
+```
+
+Then open <http://localhost:8080>. Two profiles add HTTPS with Caddy and Let's Encrypt, and monitoring with Prometheus. [docs/deploy.md](docs/deploy.md) covers a public server, upgrades and backups, [docs/operations.md](docs/operations.md) the metrics, alerts, profiles and logs, and [docs/release.md](docs/release.md) how a version is published.
+
 ## How it works
 
 | Package | Role |
@@ -183,8 +197,9 @@ The API serves a dashboard: the history of each benchmark, commit after commit, 
 | `cmd/worker` | Takes `measure` jobs: fetches both commits, measures them alternately in containers without network, compares, explains and stores the results. Then publishes them on GitHub through `publish` jobs. |
 | `internal/httpapi`, `cmd/api` | The REST API on the router of the standard library, with its own middlewares (request IDs, logs, panic recovery, rate limit, cross-origin protection, timeouts, sessions), a single error format, cursor pagination and an OpenAPI 3.1 description. It also receives the webhooks of the GitHub App, signs users in with GitHub, streams the life of each run as server-sent events, and serves the dashboard. |
 | `web` | The dashboard: TypeScript in `strict` mode built by Vite, with a client generated from the OpenAPI description, embedded in `cmd/api` with `go:embed`. |
+| `internal/admin` | The private address of the API and the worker: Prometheus metrics, `pprof` profiles and health checks. |
 
-More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/sandbox.md](docs/sandbox.md), [docs/database.md](docs/database.md), [docs/worker.md](docs/worker.md), [docs/api.md](docs/api.md), [docs/github-app.md](docs/github-app.md), [docs/dashboard.md](docs/dashboard.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
+More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/sandbox.md](docs/sandbox.md), [docs/database.md](docs/database.md), [docs/worker.md](docs/worker.md), [docs/api.md](docs/api.md), [docs/github-app.md](docs/github-app.md), [docs/dashboard.md](docs/dashboard.md), [docs/deploy.md](docs/deploy.md), [docs/operations.md](docs/operations.md), [docs/release.md](docs/release.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
 
 ## Development
 
@@ -207,9 +222,14 @@ make test-all   # starts PostgreSQL, then go vet, golangci-lint, the dashboard c
 | `make web` | builds the dashboard into `web/dist`, after regenerating its API client from `openapi.json` |
 | `make web-check` | `make web`, then the type check and the tests of the dashboard; fails if `web/dist` or the client changed and are not committed |
 | `make web-dev` | serves the dashboard with live reload on `localhost:5173`, in front of the API on `localhost:8080` |
+| `make up`, `make down` | builds and starts the whole service with Docker Compose, then stops it ([docs/deploy.md](docs/deploy.md)) |
+| `make images` | builds the images of the API and the worker |
+| `make dist` | builds the archives of `bw` and the notes of a release into `dist/` ([docs/release.md](docs/release.md)) |
 | `make help` | lists every target |
 
-Tests that run `go`, `git` or Docker are skipped with `go test -short`. The Docker tests run when a daemon is reachable and are skipped otherwise; the first run pulls `golang:1.27.4`, which takes a while.
+GitHub Actions runs the same checks on every pull request, plus `govulncheck` and the whole service started with `docker compose up` ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+Tests that run `go`, `git` or Docker are skipped with `go test -short`. The Docker tests run when a daemon is reachable and are skipped otherwise; the first run pulls `golang:1.27.5`, which takes a while. Like a worker that starts, they remove every container of benchwatch on the machine: a job that the service of `make up` runs meanwhile is cut, then retried.
 
 To run the worker on your machine and give it a job, see [docs/worker.md](docs/worker.md#try-it); to run the API and query it, see [docs/api.md](docs/api.md#running-it).
 

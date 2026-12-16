@@ -53,6 +53,7 @@ type Measurer struct {
 	CacheDir    string                             // Go module and build caches, shared by the jobs
 	Image       string                             // image of the containers
 	Limits      sandbox.Limits                     // resources of the containers
+	User        string                             // uid:gid of the containers, who gets the job directories; empty: the user of the worker
 	Timeout     time.Duration                      // maximum duration of a job
 	Logger      *slog.Logger
 
@@ -178,11 +179,14 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, l
 			log.Warn("job directory not removed", "dir", jobDir, "err", err)
 		}
 	}()
+	if err := giveTo(jobDir, m.User); err != nil {
+		return err
+	}
 	sides := []side{
 		{name: "base", sha: *run.BaseSHA, dir: filepath.Join(jobDir, "base")},
 		{name: "head", sha: run.CommitSHA, dir: filepath.Join(jobDir, "head")},
 	}
-	spec := sandbox.Spec{Image: m.Image, Mounts: []string{jobDir, m.CacheDir}, Limits: m.Limits}
+	spec := sandbox.Spec{Image: m.Image, Mounts: []string{jobDir, m.CacheDir}, Limits: m.Limits, User: m.User}
 	notify := func(ev store.RunEvent) { m.progress(ctx, run, ev) }
 
 	// Phase 1, with network: fetch both commits and their modules.

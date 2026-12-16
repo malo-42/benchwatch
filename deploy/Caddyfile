@@ -1,0 +1,9 @@
+# HTTPS in front of the API, for the profile https of docker-compose.yml.
+# Caddy gets and renews the certificate of BENCHWATCH_DOMAIN from Let's
+# Encrypt: the domain must point at this machine, with the ports 80 and 443
+# open. With BENCHWATCH_DOMAIN=localhost, it uses a certificate of its own
+# authority instead, for a try on one machine.
+{$BENCHWATCH_DOMAIN} {
+	# Event streams are passed on at once, without buffering.
+	reverse_proxy api:8080
+}

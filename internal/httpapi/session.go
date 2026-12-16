@@ -80,9 +80,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			writeError(w, r, s.log, err)
 			return
 		}
-		if in, ok := r.Context().Value(keyInfo).(*info); ok {
-			in.userID = row.User.ID
-		}
+		requestInfo(r.Context()).userID = row.User.ID
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), keyUser, row.User)))
 	})
 }

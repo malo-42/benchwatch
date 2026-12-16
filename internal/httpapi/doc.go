@@ -15,6 +15,9 @@
 // With Config.Web, it also serves the dashboard on every path outside
 // /api, /auth and /webhooks, with a strict Content-Security-Policy.
 //
+// With Config.Metrics, it counts the requests by route and status, times
+// them, and reports the open event streams, in the Prometheus format.
+//
 // It only uses the router of the standard library (net/http.ServeMux) and
 // its own middlewares: request IDs, structured logs, panic recovery, rate
 // limiting, cross-origin protection, request timeouts and session

@@ -81,6 +81,8 @@ The API and the worker both need the client ID. Each one also needs its own secr
 | `BENCHWATCH_GITHUB_API_URL` | optional | optional | `https://api.github.com` by default |
 | `BENCHWATCH_GITHUB_URL` | optional | optional | `https://github.com` by default: where users sign in and code is fetched |
 
+With Docker Compose, these settings go in `.env`, the private key on one line ([deploy.md](deploy.md#settings)); on a public server, the URLs of the App use your domain ([deploy.md](deploy.md#a-public-server-with-https)).
+
 Without a client ID, benchwatch runs without GitHub. The webhook and sign-in routes answer `503`, and the worker publishes nothing. The other settings are then refused, and so is a partial configuration. Every problem is reported at startup, with exit code `2`.
 
 At startup, the API logs the URLs to give to GitHub:

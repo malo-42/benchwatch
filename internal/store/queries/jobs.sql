@@ -61,3 +61,19 @@ SET status = CASE WHEN attempts < max_attempts THEN 'queued' ELSE 'failed' END,
     last_error = 'worker ' || locked_by || ' stopped responding',
     locked_by = NULL, locked_at = NULL, updated_at = now()
 WHERE status = 'running' AND locked_at < now() - make_interval(secs => @stale_seconds::float8);
+
+-- name: JobStats :many
+-- JobStats counts the jobs that are not finished, by kind and state, for
+-- the metrics of the queue: running, ready (queued, run_after passed) or
+-- delayed (queued, waiting for the backoff of a retry). waited_seconds is
+-- the time since the run_after of the oldest job of the group.
+SELECT kind,
+       (CASE WHEN status = 'running' THEN 'running'
+             WHEN run_after <= now() THEN 'ready'
+             ELSE 'delayed' END)::text AS state,
+       count(*) AS jobs,
+       extract(epoch FROM now() - min(run_after))::float8 AS waited_seconds
+FROM jobs
+WHERE status IN ('queued', 'running')
+GROUP BY 1, 2
+ORDER BY 1, 2;

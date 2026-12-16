@@ -5,7 +5,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-16
+
+The first stable version. Besides `bw`, benchwatch is now a service: a GitHub App that measures each pull request in disposable containers, publishes a check run and a comment, and shows every benchmark and every run, live, on a dashboard. `docker compose up` starts it, with its health checks, metrics and profiles, and GitHub Actions checks every change.
+
 ### Added
+
+- `docker compose up` (`make up`, `make down`) starts PostgreSQL, the API and the worker, from the images of the `Dockerfile`: distroless, the API as an unprivileged user, with health checks and graceful stops. The profile `https` adds Caddy with a certificate from Let's Encrypt, and the profile `monitoring` adds Prometheus with five alerts (`deploy/`). Settings come from `.env` (`.env.example`). See [docs/deploy.md](docs/deploy.md).
+- The admin address of the API and the worker (`internal/admin`, `BENCHWATCH_ADMIN_ADDR`, `localhost:6060` and `localhost:6061` by default): Prometheus metrics, `pprof` profiles, `/healthz` and `/readyz`, never reachable by users. See [docs/operations.md](docs/operations.md).
+- Metrics: the requests of the API by route and status code, their duration and the open event streams; the jobs of the worker by kind and outcome, their duration and the running ones; the queue by kind and state, and how long its oldest ready job has waited (`store.JobStats`).
+- `-version` and `-healthcheck` on `cmd/api` and `cmd/worker`, which log their version, commit and Go version when they start. The worker is ready once Docker, the image and its directories are checked, while PostgreSQL and Docker answer (`sandbox.Ping`).
+- `BENCHWATCH_SANDBOX_USER` and `sandbox.Spec.User`: the measured code never runs as root. A worker that runs as root, like its image, needs it, and gives this user the directories of the jobs and the cache. At startup, the worker checks with a container that Docker sees its directories at the same paths ([ADR 0006](docs/adr/0006-docker-de-l-hote.md)).
+- GitHub Actions: `ci.yml` checks every push to `main` and every pull request (vet, golangci-lint, race tests against PostgreSQL, govulncheck, the dashboard, and the stack started with Docker Compose). `release.yml` publishes each tag: the images on ghcr.io for amd64 and arm64, and a GitHub release with the archives of `bw` for Linux and macOS, built by `scripts/dist.sh` (`make dist`). See [docs/release.md](docs/release.md).
 
 - The dashboard ([docs/dashboard.md](docs/dashboard.md)), served by `cmd/api` on every path outside `/api`, `/auth` and `/webhooks`: the repositories of the user, a repository with its benchmarks, runs and settings, the history of a benchmark with a chart per unit, and a run with its verdicts, its live progress and the probable causes of each regression. TypeScript in `strict` mode built by Vite, with a client generated from `openapi.json`; its build, `web/dist`, is committed and embedded with `go:embed` (`web.Dist`), and sent with a strict `Content-Security-Policy`.
 - `GET /api/runs/{id}/events`: the life of a run as server-sent events, the run at each change of status and the phases of the worker, starting with the current state. One PostgreSQL connection per API process listens on `run_events` and feeds every stream ([ADR 0005](docs/adr/0005-sse-et-front-sans-framework.md)); at most 1,000 streams per process.
@@ -40,6 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The project builds with Go 1.27.5 (`toolchain` in `go.mod`, the `Dockerfile`, `make install`), and the measurements run in `golang:1.27.5` by default.
 - The history of a benchmark has one point per commit, its latest measurement, in the order of the commits instead of the order of the measurements, and the latest measurement of a benchmark is the one of the most recent commit. A commit of the default branch is measured twice, as the head of its push and as the base of the next one, and a base is recorded after its head: the history went back and forth.
 - `cmd/worker` fetches with a treeless partial clone (`--filter=tree:0`) instead of `--depth=1`, which is enough to find the merge base; the files come on demand.
 - A run requested with `POST /api/repos/{id}/runs` also publishes its check run.
@@ -49,6 +61,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `make test-db` also runs the tests of `internal/queue`, `internal/httpapi`, `cmd/worker` and `cmd/api`.
 - The kind and the payload of measure jobs move to `internal/queue` (`queue.KindMeasure`, `queue.MeasurePayload`), shared by the API and the worker.
 - `store.Settings.Validate` refuses a package pattern that starts with `-` or contains spaces.
+
+### Security
+
+- Go 1.27.5 fixes six vulnerabilities of the standard library that reach benchwatch, in `net/http`, `mime/multipart` and `encoding/json/v2` (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+- OpenTelemetry 1.48.0, a dependency of the Docker client, fixes GO-2026-6974. `govulncheck` finds no vulnerability.
 
 ## [0.2.0] - 2026-12-16
 
@@ -86,6 +103,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `internal/bench`: parse `go test -bench` output into typed results, and group them into one series per benchmark.
 - `internal/stats`: median, exact confidence interval of the median, exact Mann-Whitney U test with ties, and `Compare`, formatted like `benchstat`.
 
-[Unreleased]: https://github.com/malo-42/benchwatch/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/malo-42/benchwatch/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/malo-42/benchwatch/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/malo-42/benchwatch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/malo-42/benchwatch/releases/tag/v0.1.0

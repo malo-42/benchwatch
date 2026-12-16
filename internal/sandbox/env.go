@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -66,4 +67,28 @@ func GoEnv(cache string, online bool) []string {
 		env = append(env, "GOPROXY=off", "GOFLAGS=-mod=mod")
 	}
 	return env
+}
+
+// ErrBadUser is returned by ParseUser for a user that is not uid:gid. It
+// wraps the user.
+var ErrBadUser = errors.New("sandbox: invalid user")
+
+// ParseUser parses the user of Spec.User, "uid:gid" with two numbers
+// between 0 and 2^31-1, like "65532:65532". Any other form: ErrBadUser,
+// wrapped.
+func ParseUser(user string) (uid, gid int, err error) {
+	u, g, ok := strings.Cut(user, ":")
+	id := func(s string) (int, bool) {
+		if s == "" || strings.TrimLeft(s, "0123456789") != "" {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(s, 10, 32)
+		return int(n), err == nil
+	}
+	uid, uok := id(u)
+	gid, gok := id(g)
+	if !ok || !uok || !gok {
+		return 0, 0, fmt.Errorf("%w: %q is not uid:gid", ErrBadUser, user)
+	}
+	return uid, gid, nil
 }

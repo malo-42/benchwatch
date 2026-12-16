@@ -7,4 +7,7 @@
 // failed job is retried with an exponential backoff, a worker that stops
 // telling it is alive loses its jobs to the others, and a worker that stops
 // gives its unfinished jobs back.
+//
+// Metrics count and time the jobs of a process, and NewCollector reports
+// the jobs waiting in the queue, in the Prometheus format.
 package queue

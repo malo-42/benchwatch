@@ -313,6 +313,18 @@ func TestRunEvents(t *testing.T) {
 	if f.srv.hub.count != 0 {
 		t.Errorf("%d subscriptions left", f.srv.hub.count)
 	}
+
+	// The streams are counted, but their durations would drown the others.
+	route := map[string]string{"route": "GET /api/runs/{id}/events"}
+	if n, _ := metricValue(t, f.reg, "benchwatch_http_requests_total", map[string]string{"route": route["route"], "code": "200"}); n < 3 {
+		t.Errorf("%v event streams counted, want 3 or more", n)
+	}
+	if _, ok := metricValue(t, f.reg, "benchwatch_http_request_duration_seconds", route); ok {
+		t.Error("the duration of the event streams is recorded")
+	}
+	if n, ok := metricValue(t, f.reg, "benchwatch_event_streams", nil); !ok || n != 0 {
+		t.Errorf("benchwatch_event_streams = %v, %v; want 0", n, ok)
+	}
 }
 
 func TestRunEventsErrors(t *testing.T) {

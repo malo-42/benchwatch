@@ -1,0 +1,51 @@
+# Alerts on the metrics of benchwatch (see docs/operations.md). Prometheus
+# shows them on its Alerts page; an Alertmanager can send them on.
+groups:
+  - name: benchwatch
+    rules:
+      - alert: BenchwatchDown
+        expr: up{job=~"api|worker"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The {{ $labels.job }} of benchwatch does not answer"
+          description: "Prometheus cannot scrape {{ $labels.instance }} for 5 minutes."
+
+      - alert: BenchwatchMeasurementsWaiting
+        # The queue is shared: every worker reports it, hence max.
+        expr: max by (kind) (benchwatch_queue_oldest_ready_seconds{kind="measure"}) > 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A measurement has waited for a worker for over an hour"
+          description: "Add workers, or look for a job that never ends."
+
+      - alert: BenchwatchGitHubBacklog
+        expr: max by (kind) (benchwatch_queue_oldest_ready_seconds{kind=~"publish|approve"}) > 600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Calls to GitHub ({{ $labels.kind }}) have waited for over 10 minutes"
+          description: "Check runs and comments are late: GitHub may be down or refuse the App."
+
+      - alert: BenchwatchJobsFailing
+        expr: sum by (kind) (increase(benchwatch_jobs_total{outcome="failed"}[1h])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 3 {{ $labels.kind }} jobs failed in the last hour"
+          description: "The logs of the worker tell why; a run that does not compile fails too."
+
+      - alert: BenchwatchAPIErrors
+        expr: |
+          sum(rate(benchwatch_http_requests_total{code=~"5.."}[5m]))
+            / sum(rate(benchwatch_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of the requests to the API fail"
+          description: "The logs of the API, at level ERROR, tell why."

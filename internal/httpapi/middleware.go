@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -46,9 +47,20 @@ func withRequestID(next http.Handler) http.Handler {
 	})
 }
 
-// info is filled while a request runs, for its log line.
+// info is filled while a request runs, for its log line and its metrics.
 type info struct {
 	userID int64
+	route  string // the route label when no pattern matched: routeWeb
+	stream bool   // an event stream, left out of the durations
+}
+
+// requestInfo returns the info of the request of ctx, or a throwaway one
+// outside logRequests.
+func requestInfo(ctx context.Context) *info {
+	if in, ok := ctx.Value(keyInfo).(*info); ok {
+		return in
+	}
+	return &info{}
 }
 
 // statusWriter records the status and the size of a response. Unwrap lets
@@ -82,8 +94,9 @@ func (sw *statusWriter) Unwrap() http.ResponseWriter {
 
 // logRequests writes one log line per request, once it is answered: the
 // route, the status, the size, the duration, the request ID and the user.
-// Health checks are logged at debug level only.
-func logRequests(log *slog.Logger, next http.Handler) http.Handler {
+// Health checks are logged at debug level only. With m, it also counts the
+// request and its duration.
+func logRequests(log *slog.Logger, m *metrics, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		in := &info{}
@@ -93,6 +106,12 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 		if sw.status == 0 {
 			sw.status = http.StatusOK
 		}
+		elapsed := time.Since(start)
+		route := r.Pattern
+		if route == "" {
+			route = cmp.Or(in.route, routeNone)
+		}
+		m.observe(route, sw.status, elapsed, in.stream)
 		level := slog.LevelInfo
 		switch {
 		case sw.status >= 500:
@@ -103,10 +122,10 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 		attrs := []slog.Attr{
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
-			slog.String("route", r.Pattern),
+			slog.String("route", route),
 			slog.Int("status", sw.status),
 			slog.Int64("bytes", sw.bytes),
-			slog.Duration("duration", time.Since(start)),
+			slog.Duration("duration", elapsed),
 			slog.String("request_id", requestID(r.Context())),
 		}
 		if in.userID != 0 {

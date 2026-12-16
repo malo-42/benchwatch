@@ -1,12 +1,30 @@
-# Local services for development. Start PostgreSQL with: make db
+# benchwatch with Docker Compose (see docs/deploy.md).
+#
+#   docker compose up -d --wait   PostgreSQL, the API and the worker (make up)
+#   make db                       PostgreSQL alone, for development
+#
+# Settings come from .env, next to this file: copy .env.example. Profiles
+# add services: https puts Caddy in front of the API, with a certificate
+# from Let's Encrypt, and monitoring adds Prometheus. Turn them on with
+# COMPOSE_PROFILES in .env, or with --profile.
 name: benchwatch
+
+# The settings shared by the API and the worker. An empty variable takes
+# the default of benchwatch.
+x-env: &env
+  DATABASE_URL: postgres://benchwatch:${POSTGRES_PASSWORD:-benchwatch}@db:5432/benchwatch?sslmode=disable
+  BENCHWATCH_LOG_LEVEL: ${BENCHWATCH_LOG_LEVEL:-}
+  BENCHWATCH_PUBLIC_URL: ${BENCHWATCH_PUBLIC_URL:-http://localhost:8080}
+  BENCHWATCH_GITHUB_CLIENT_ID: ${BENCHWATCH_GITHUB_CLIENT_ID:-}
+  BENCHWATCH_GITHUB_API_URL: ${BENCHWATCH_GITHUB_API_URL:-}
+  BENCHWATCH_GITHUB_URL: ${BENCHWATCH_GITHUB_URL:-}
 
 services:
   db:
     image: postgres:18
     environment:
       POSTGRES_USER: benchwatch
-      POSTGRES_PASSWORD: benchwatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-benchwatch}
       POSTGRES_DB: benchwatch
     ports:
       - "127.0.0.1:5432:5432"
@@ -18,6 +36,105 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      <<: *env
+      BENCHWATCH_GITHUB_CLIENT_SECRET: ${BENCHWATCH_GITHUB_CLIENT_SECRET:-}
+      BENCHWATCH_GITHUB_WEBHOOK_SECRET: ${BENCHWATCH_GITHUB_WEBHOOK_SECRET:-}
+      BENCHWATCH_TRUST_PROXY: ${BENCHWATCH_TRUST_PROXY:-}
+    ports:
+      - "${BENCHWATCH_LISTEN:-127.0.0.1:8080}:8080"
+      - "127.0.0.1:6060:6060" # metrics, profiles, health checks
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/api", "-healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s
+    # Longer than BENCHWATCH_SHUTDOWN_GRACE: the requests can finish.
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      target: worker
+    environment:
+      <<: *env
+      BENCHWATCH_GITHUB_PRIVATE_KEY: ${BENCHWATCH_GITHUB_PRIVATE_KEY:-}
+      BENCHWATCH_GIT_URL: ${BENCHWATCH_GIT_URL:-}
+      BENCHWATCH_WORKERS: ${BENCHWATCH_WORKERS:-}
+      BENCHWATCH_SANDBOX_CPUSET: ${BENCHWATCH_SANDBOX_CPUSET:-}
+      BENCHWATCH_SANDBOX_MEMORY_MB: ${BENCHWATCH_SANDBOX_MEMORY_MB:-}
+      BENCHWATCH_JOB_TIMEOUT: ${BENCHWATCH_JOB_TIMEOUT:-}
+      BENCHWATCH_WORK_DIR: ${BENCHWATCH_DATA_DIR:-/var/lib/benchwatch}/work
+      BENCHWATCH_CACHE_DIR: ${BENCHWATCH_DATA_DIR:-/var/lib/benchwatch}/cache
+    volumes:
+      # The worker creates the containers of the measurements with the
+      # Docker of the host, which mounts their directories from the host:
+      # the data directory has the same path on both sides.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${BENCHWATCH_DATA_DIR:-/var/lib/benchwatch}:${BENCHWATCH_DATA_DIR:-/var/lib/benchwatch}
+    ports:
+      - "127.0.0.1:6061:6061" # metrics, profiles, health checks
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/worker", "-healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # The first start pulls the image of the measurements.
+      start_period: 10m
+      start_interval: 5s
+    # Longer than BENCHWATCH_SHUTDOWN_GRACE: a job can finish, or is given
+    # back to the queue.
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  caddy:
+    profiles: [https]
+    image: caddy:2.11
+    environment:
+      BENCHWATCH_DOMAIN: ${BENCHWATCH_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus:/prometheus
+    restart: unless-stopped
 
 volumes:
   db:
+  caddy-data:
+  caddy-config:
+  prometheus:

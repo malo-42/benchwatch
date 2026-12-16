@@ -13,9 +13,12 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+
+	"github.com/malo-42/benchwatch/internal/sandbox/sandboxtest"
 )
 
-// newDocker returns a Docker for spec whose image is ready. The test is
+// newDocker returns a Docker for spec whose image is ready, and makes the
+// test the only one that runs containers until it ends. The test is
 // skipped with -short, or when Docker cannot be reached.
 func newDocker(t *testing.T, spec Spec) *Docker {
 	t.Helper()
@@ -29,6 +32,7 @@ func newDocker(t *testing.T, spec Spec) *Docker {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sandboxtest.Lock(t)
 	t.Cleanup(func() {
 		if err := d.Close(); err != nil {
 			t.Error(err)
@@ -75,6 +79,12 @@ func TestDockerExec(t *testing.T) {
 	}
 	if exit.Code != 3 || string(exit.Stderr) != "oops\n" {
 		t.Errorf("ExitError = code %d, stderr %q; want code 3, stderr %q", exit.Code, exit.Stderr, "oops\n")
+	}
+
+	// Spec.User, whoever runs the test.
+	other := newDocker(t, Spec{User: "12345:23456"})
+	if out, err := other.Exec(t.Context(), "/tmp", nil, "sh", "-c", "id -u; id -g"); err != nil || string(out) != "12345\n23456\n" {
+		t.Errorf("id with Spec.User 12345:23456 = %q, %v", out, err)
 	}
 
 	out, err = d.Exec(t.Context(), "/", nil, "echo", "fine")

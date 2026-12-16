@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/malo-42/benchwatch/internal/github"
 	"github.com/malo-42/benchwatch/internal/store"
 )
@@ -29,6 +31,10 @@ type Config struct {
 	// Web holds the files of the dashboard (web.Dist()), served on every
 	// path outside the API. nil: no dashboard.
 	Web fs.FS
+
+	// Metrics is where New registers the metrics of the API (see
+	// metrics.go). nil: no metrics.
+	Metrics prometheus.Registerer
 }
 
 // DefaultRequestTimeout bounds the work of one API request, database
@@ -43,7 +49,8 @@ type Server struct {
 	limiter *limiter
 	cop     *http.CrossOriginProtection
 	mux     *http.ServeMux
-	hub     *hub // the events of the runs, for the event streams
+	hub     *hub     // the events of the runs, for the event streams
+	metrics *metrics // nil without Config.Metrics
 }
 
 // New returns the API backed by st.
@@ -57,6 +64,9 @@ func New(st *store.Store, cfg Config, log *slog.Logger) *Server {
 		cop:     http.NewCrossOriginProtection(),
 		mux:     http.NewServeMux(),
 		hub:     newHub(st, log),
+	}
+	if cfg.Metrics != nil {
+		s.metrics = newMetrics(cfg.Metrics, s.hub)
 	}
 	s.cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, s.log, errorf(http.StatusForbidden, CodeForbidden, "cross-origin requests are not allowed"))
@@ -152,6 +162,7 @@ func (s *Server) Handler() http.Handler {
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := s.mux.Handler(r); pattern == "" {
 			if s.cfg.Web != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !apiPath(r.URL.Path) {
+				requestInfo(r.Context()).route = routeWeb
 				s.serveWeb(w, r)
 				return
 			}
@@ -160,7 +171,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.mux.ServeHTTP(w, r)
 	})
-	return withRequestID(logRequests(s.log, recoverPanics(s.log, router)))
+	return withRequestID(logRequests(s.log, s.metrics, recoverPanics(s.log, router)))
 }
 
 // noRoute answers a request that matches no route with the status that the

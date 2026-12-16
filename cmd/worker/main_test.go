@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +19,7 @@ import (
 	"github.com/malo-42/benchwatch/internal/bench"
 	"github.com/malo-42/benchwatch/internal/queue"
 	"github.com/malo-42/benchwatch/internal/sandbox"
+	"github.com/malo-42/benchwatch/internal/sandbox/sandboxtest"
 	"github.com/malo-42/benchwatch/internal/store"
 	"github.com/malo-42/benchwatch/internal/store/storetest"
 )
@@ -38,9 +44,36 @@ func (s *syncBuffer) String() string {
 
 func TestRunBadConfig(t *testing.T) {
 	var stderr bytes.Buffer
-	code := run(t.Context(), func(string) string { return "" }, &stderr)
+	code := run(t.Context(), nil, func(string) string { return "" }, io.Discard, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), "DATABASE_URL is required") {
 		t.Errorf("run without configuration = %d, %q; want 2 and the missing variable", code, stderr.String())
+	}
+}
+
+func TestRunFlags(t *testing.T) {
+	env := map[string]string{"DATABASE_URL": "postgres://db/bw", "BENCHWATCH_SANDBOX_USER": "65532:65532", "BENCHWATCH_ADMIN_ADDR": "127.0.0.1:1"}
+	getenv := func(k string) string { return env[k] }
+	for _, tt := range []struct {
+		args           []string
+		admin          string
+		code           int
+		stdout, stderr string
+	}{
+		{[]string{"-version"}, "", 0, "worker ", ""},
+		{[]string{"-h"}, "", 0, "", "-healthcheck"},
+		{[]string{"-nope"}, "", 2, "", "flag provided but not defined"},
+		{[]string{"work"}, "", 2, "", `unexpected argument "work"`},
+		{[]string{"-healthcheck"}, "127.0.0.1:1", 1, "", "worker: admin: "}, // nothing listens
+		{[]string{"-healthcheck"}, "off", 2, "", "BENCHWATCH_ADMIN_ADDR=off"},
+	} {
+		if tt.admin != "" {
+			env["BENCHWATCH_ADMIN_ADDR"] = tt.admin
+		}
+		var stdout, stderr bytes.Buffer
+		code := run(t.Context(), tt.args, getenv, &stdout, &stderr)
+		if code != tt.code || !strings.Contains(stdout.String(), tt.stdout) || !strings.Contains(stderr.String(), tt.stderr) {
+			t.Errorf("worker %q = %d, stdout %q, stderr %q; want %d, %q, %q", tt.args, code, stdout.String(), stderr.String(), tt.code, tt.stdout, tt.stderr)
+		}
 	}
 }
 
@@ -61,6 +94,8 @@ func TestDockerWorker(t *testing.T) {
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Its start removes every container of the sandbox.
+	sandboxtest.Lock(t)
 	dbURL := storetest.URL(t)
 	ctx := t.Context()
 	s, err := store.Open(ctx, dbURL)
@@ -108,11 +143,18 @@ func TestDockerWorker(t *testing.T) {
 		"BENCHWATCH_GIT_URL":        "file://" + filepath.Join(cache, "repos") + "/{owner}/{name}",
 		"BENCHWATCH_SANDBOX_CPUSET": "0",
 		"BENCHWATCH_LOG_LEVEL":      "debug",
+		"BENCHWATCH_ADMIN_ADDR":     "127.0.0.1:0",
+	}
+	if os.Geteuid() == 0 {
+		// Like the image of the worker: the containers run as another
+		// user, who must be able to read the repository.
+		env["BENCHWATCH_SANDBOX_USER"] = "65532:65532"
+		chownAll(t, filepath.Join(cache, "repos"), 65532, 65532)
 	}
 	stderr := &syncBuffer{}
 	workerCtx, stop := context.WithCancel(ctx)
 	code := make(chan int, 1)
-	go func() { code <- run(workerCtx, func(k string) string { return env[k] }, stderr) }()
+	go func() { code <- run(workerCtx, nil, func(k string) string { return env[k] }, io.Discard, stderr) }()
 
 	deadline := time.Now().Add(5 * time.Minute)
 	for {
@@ -130,6 +172,47 @@ func TestDockerWorker(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+
+	// The admin server of the running worker: ready, with the metrics of
+	// the job it ran.
+	m := regexp.MustCompile(`msg="admin server listening" addr=(\S+)`).FindStringSubmatch(stderr.String())
+	if m == nil {
+		stop()
+		t.Fatalf("no admin server in the log:\n%s", stderr.String())
+	}
+	env["BENCHWATCH_ADMIN_ADDR"] = m[1]
+	var probeErr bytes.Buffer
+	if c := run(ctx, []string{"-healthcheck"}, func(k string) string { return env[k] }, io.Discard, &probeErr); c != 0 {
+		t.Errorf("worker -healthcheck = %d: %s", c, probeErr.String())
+	}
+	// The run is done before the pool settles its job: wait for it.
+	wants := []string{
+		`benchwatch_jobs_total{kind="measure",outcome="done"} 1`,
+		`benchwatch_queue_jobs{kind="measure",state="ready"} 0`,
+		`benchwatch_job_duration_seconds_count{kind="measure"} 1`,
+		"go_goroutines ",
+	}
+	var missing []string
+	var metrics string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		metrics = httpGet(t, "http://"+m[1]+"/metrics")
+		missing = slices.DeleteFunc(slices.Clone(wants), func(want string) bool { return strings.Contains(metrics, want) })
+		if len(missing) == 0 {
+			break
+		}
+	}
+	for _, want := range missing {
+		t.Errorf("no %q in the metrics of the worker", want)
+	}
+	if len(missing) > 0 {
+		for line := range strings.Lines(metrics) {
+			if strings.HasPrefix(line, "benchwatch_jobs") {
+				t.Log(strings.TrimSpace(line))
+			}
+		}
+		t.Logf("worker log:\n%s", stderr.String())
+	}
+
 	stop()
 	if c := <-code; c != 0 {
 		t.Errorf("worker exit code %d after SIGTERM, want 0", c)
@@ -168,6 +251,39 @@ func TestDockerWorker(t *testing.T) {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("worker log has no %q", want)
 		}
+	}
+}
+
+// httpGet returns the body of url, which must answer 200.
+func httpGet(t *testing.T, url string) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: %s, %v", url, resp.Status, err)
+	}
+	return string(body)
+}
+
+// chownAll gives the tree of root to uid:gid.
+func chownAll(t *testing.T, root string, uid, gid int) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(path, uid, gid)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
