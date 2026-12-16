@@ -3,7 +3,7 @@
   "info": {
     "title": "benchwatch API",
     "version": "0.3.0-dev",
-    "description": "The REST API of benchwatch: repositories, benchmark histories, runs with their verdicts and probable causes, and settings. Every request under /api needs the session cookie, except this document. Errors always have the Error shape. Lists are paginated with opaque cursors.",
+    "description": "The REST API of benchwatch: repositories, benchmark histories, runs with their verdicts and probable causes, and settings. Every request under /api needs the session cookie, except this document. The GitHub App sends its signed webhooks to /webhooks/github. Errors always have the Error shape. Lists are paginated with opaque cursors.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -32,6 +32,10 @@
     {
       "name": "session",
       "description": "The signed-in user."
+    },
+    {
+      "name": "github",
+      "description": "Deliveries of the GitHub App."
     },
     {
       "name": "repos",
@@ -128,6 +132,118 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/webhooks/github": {
+      "post": {
+        "operationId": "githubWebhook",
+        "summary": "Receive a delivery of the GitHub App",
+        "tags": [
+          "github"
+        ],
+        "description": "Checks the X-Hub-Signature-256 HMAC of the body with the webhook secret before anything else. Handles ping, pull_request (opened, synchronize, reopened, closed, labeled), push to the default branch, installation and installation_repositories; other events are answered 200 and ignored. Never rate limited, never calls GitHub: the worker does.",
+        "parameters": [
+          {
+            "name": "X-Hub-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "sha256= and the hex HMAC-SHA256 of the body.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-GitHub-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "pull_request"
+          },
+          {
+            "name": "X-GitHub-Delivery",
+            "in": "header",
+            "required": false,
+            "description": "Unique ID of the delivery, logged.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The payload of the event, as GitHub documents it."
+              }
+            }
+          }
+        },
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Handled, or ignored: nothing to measure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookResult"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Runs or jobs were queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "description": "Missing or invalid signature (unauthorized)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The payload is larger than 25 MiB (payload_too_large)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMedia"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "description": "No GitHub App configured, the database is unreachable or the request took too long (unavailable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -535,7 +651,7 @@
         "tags": [
           "runs"
         ],
-        "description": "Creates the run and its measure job in one transaction.",
+        "description": "Creates the run, its measure job and the job that publishes its check run on GitHub, in one transaction.",
         "parameters": [
           {
             "$ref": "#/components/parameters/RepoID"
@@ -1349,11 +1465,14 @@
           "status": {
             "type": "string",
             "enum": [
+              "waiting",
               "queued",
               "running",
               "done",
-              "failed"
-            ]
+              "failed",
+              "cancelled"
+            ],
+            "description": "waiting: a pull request from a fork, until a maintainer adds the label benchwatch:run; cancelled: a newer commit or the closing of the pull request made it useless."
           },
           "go_version": {
             "type": "string",
@@ -1361,7 +1480,7 @@
           },
           "error": {
             "type": "string",
-            "description": "Why a failed run failed, with the end of the compiler or test output."
+            "description": "Why a failed run failed, with the end of the compiler or test output, or why a run was cancelled."
           },
           "created_at": {
             "type": "string",
@@ -1623,6 +1742,27 @@
         "example": {
           "commit_sha": "6c85c6ecc7ad68ebf018cb152c8731e23df3fd16",
           "base_sha": "2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
+        }
+      },
+      "WebhookResult": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "What benchwatch did with the event, for humans; GitHub shows it in the recent deliveries of the App."
+          },
+          "run_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The run created or concerned, if any."
+          }
+        },
+        "example": {
+          "result": "run queued, 1 older runs cancelled",
+          "run_id": 42
         }
       },
       "Health": {

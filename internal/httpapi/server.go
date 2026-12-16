@@ -19,6 +19,9 @@ type Config struct {
 	RateBurst      int           // requests one client may send at once
 	TrustProxy     bool          // the client address is the last one of X-Forwarded-For
 	RequestTimeout time.Duration // maximum duration of an API request; 0: DefaultRequestTimeout
+
+	// The GitHub App. Without it, webhooks answer 503.
+	WebhookSecret []byte // secret of the webhook, to check the signature of the deliveries
 }
 
 // DefaultRequestTimeout bounds the work of one API request, database
@@ -62,6 +65,7 @@ const (
 	public  access = iota // anyone: health checks
 	limited               // anyone, rate limited
 	signed                // a session, rate limited, protected from cross-origin requests
+	hook                  // GitHub, which signs its deliveries; not rate limited
 )
 
 type route struct {
@@ -79,6 +83,7 @@ func (s *Server) routes() []route {
 		{"GET", "/healthz", public, s.healthz},
 		{"GET", "/readyz", public, s.readyz},
 		{"GET", "/api/openapi.json", limited, serveOpenAPI},
+		{"POST", "/webhooks/github", hook, s.webhook},
 		{"GET", "/api/me", signed, s.me},
 		{"POST", "/api/logout", signed, s.logout},
 		{"GET", "/api/repos", signed, s.listRepos},
@@ -99,7 +104,8 @@ func (s *Server) routes() []route {
 type handlerFunc func(w http.ResponseWriter, r *http.Request) error
 
 // wrap adds to a route the middlewares that its access requires, from the
-// outside in: rate limit, cross-origin protection, timeout, session.
+// outside in: rate limit, cross-origin protection, timeout, session. A
+// webhook only gets the timeout.
 func (s *Server) wrap(rt route) http.Handler {
 	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := rt.handler(w, r); err != nil {
@@ -111,7 +117,10 @@ func (s *Server) wrap(rt route) http.Handler {
 		h = withTimeout(s.cfg.RequestTimeout, h)
 		h = s.cop.Handler(h)
 	}
-	if rt.access != public {
+	if rt.access == hook {
+		h = withTimeout(s.cfg.RequestTimeout, h)
+	}
+	if rt.access == limited || rt.access == signed {
 		h = limit(s.limiter, s.cfg.TrustProxy, s.log, h)
 	}
 	return h

@@ -91,8 +91,10 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return run, err
 		}
-		_, err = queue.Enqueue(r.Context(), q, queue.KindMeasure, queue.MeasurePayload{RunID: run.ID})
-		return run, err
+		if _, err := queue.Enqueue(r.Context(), q, queue.KindMeasure, queue.MeasurePayload{RunID: run.ID}); err != nil {
+			return run, err
+		}
+		return run, queue.Publish(r.Context(), q, run.ID)
 	})
 	if err != nil {
 		return err
