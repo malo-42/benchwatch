@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `CONTRIBUTING.md`: how benchwatch is built, how to set up a machine and run the checks, and the conventions of a change.
+
 ## [1.0.1] - 2026-12-16
 
 Fixes for the setup of a development machine and for the GitHub workflows, which could not publish 1.0.0. The code of `bw`, the API and the worker does not change.
