@@ -47,6 +47,7 @@ type Worker struct {
 	Pids     int64         // BENCHWATCH_SANDBOX_PIDS: processes of a container; default 512
 	Timeout  time.Duration // BENCHWATCH_JOB_TIMEOUT: maximum duration of a job; default 30m
 	Grace    time.Duration // BENCHWATCH_SHUTDOWN_GRACE: time given to running jobs on SIGTERM; default 30s
+	GitHub   GitHub        // the GitHub App: check runs, comments, private repositories
 }
 
 // LoadWorker reads the configuration of the worker with getenv (os.Getenv
@@ -75,6 +76,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		Pids:     r.integer("BENCHWATCH_SANDBOX_PIDS", 512, 16, 1<<16),
 		Timeout:  r.duration("BENCHWATCH_JOB_TIMEOUT", 30*time.Minute),
 		Grace:    r.duration("BENCHWATCH_SHUTDOWN_GRACE", 30*time.Second),
+		GitHub:   r.github(false),
 	}
 	if !strings.Contains(w.GitURL, "{owner}") || !strings.Contains(w.GitURL, "{name}") {
 		r.bad("BENCHWATCH_GIT_URL", "must contain {owner} and {name}, not %q", w.GitURL)
