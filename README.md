@@ -166,8 +166,9 @@ The job fails when a regression is found, even if the comment could not be publi
 | `internal/explain` | Reads the escape analysis and inlining decisions of the compiler, CPU and memory profiles and the static call graph, finds what changed and ranks the probable causes. |
 | `internal/stats` | Medians, exact confidence intervals and an exact Mann-Whitney U test. Results match `benchstat` digit for digit. |
 | `internal/github` | A minimal GitHub REST client that creates or updates the single benchwatch comment of a pull request. |
+| `internal/sandbox` | Runs a command in a disposable Docker container with no network, a read-only filesystem, no capabilities and bounded CPU, memory and processes, and always removes it. Used by the worker, never by `bw`. |
 
-More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
+More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/sandbox.md](docs/sandbox.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
 
 ## Development
 
@@ -178,7 +179,14 @@ make help    # list targets
 make check   # go vet, golangci-lint and go test -race
 ```
 
-Tests that run `go` or `git` are skipped with `go test -short`. To also run the benchmarks of a real project, point `BW_REAL_MODULE` at a clone:
+Tests that run `go`, `git` or Docker are skipped with `go test -short`. The sandbox tests run against a real Docker daemon when one is reachable, and are skipped otherwise; pull the image first to avoid a long first run:
+
+```sh
+docker pull golang:1.27.4
+go test -run Docker -v ./internal/sandbox/
+```
+
+To also run the benchmarks of a real project, point `BW_REAL_MODULE` at a clone:
 
 ```sh
 git clone https://github.com/google/uuid /tmp/uuid

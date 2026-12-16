@@ -87,7 +87,9 @@ sequenceDiagram
 The measured code comes from strangers: a pull request can contain anything, including code that reads secrets or attacks the network.
 That is why it only runs inside a disposable container with no network (`--network none`), limited CPU, memory and processes, a read-only filesystem, a non-root user and no Linux capabilities. Dependencies are downloaded in a separate preparation step, before the network is cut.
 
-Still to do (chapter 10): implement the sandbox with the Docker SDK, guarantee container cleanup even on errors, clean orphans at worker startup, and require maintainer approval for pull requests from forks.
+`internal/sandbox` implements this with the Docker SDK, removes every container even on errors or cancellation, and finds orphans by their label so that the worker can remove them at startup ([details](sandbox.md)).
+
+Still to do (chapter 14): run pull requests from forks only after a maintainer approves them.
 
 ## Decisions
 
