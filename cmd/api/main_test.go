@@ -41,12 +41,16 @@ func TestRunBadConfig(t *testing.T) {
 	}
 }
 
-// TestServe starts the real API on a free port with a real PostgreSQL,
-// sends requests over TCP, then stops it like SIGTERM would.
+// TestServe starts the real API on a free port with a real PostgreSQL and
+// a GitHub App, sends requests over TCP, then stops it like SIGTERM would.
 func TestServe(t *testing.T) {
 	env := map[string]string{
-		"DATABASE_URL":    storetest.URL(t),
-		"BENCHWATCH_ADDR": "127.0.0.1:0",
+		"DATABASE_URL":                     storetest.URL(t),
+		"BENCHWATCH_ADDR":                  "127.0.0.1:0",
+		"BENCHWATCH_PUBLIC_URL":            "https://bench.example",
+		"BENCHWATCH_GITHUB_CLIENT_ID":      "Iv23test",
+		"BENCHWATCH_GITHUB_CLIENT_SECRET":  "client secret",
+		"BENCHWATCH_GITHUB_WEBHOOK_SECRET": "0123456789abcdef0123456789abcdef",
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	var logs syncBuffer
@@ -65,25 +69,42 @@ func TestServe(t *testing.T) {
 		t.Fatalf("the API did not start:\n%s", logs.String())
 	}
 
-	get := func(path string) (int, string) {
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var location string
+	send := func(method, path, body string) (int, string) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), "GET", base+path, nil)
+		req, err := http.NewRequestWithContext(t.Context(), method, base+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-GitHub-Event", "ping")
+		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = resp.Body.Close() }()
-		body, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(body)
+		data, _ := io.ReadAll(resp.Body)
+		location = resp.Header.Get("Location")
+		return resp.StatusCode, string(data)
+	}
+	get := func(path string) (int, string) {
+		t.Helper()
+		return send("GET", path, "")
 	}
 	if code, body := get("/readyz"); code != http.StatusOK || !strings.Contains(body, `"database":"ok"`) {
 		t.Errorf("readyz: %d %s", code, body)
 	}
 	if code, body := get("/api/me"); code != http.StatusUnauthorized || !strings.Contains(body, `"code":"unauthorized"`) {
 		t.Errorf("me without a session: %d %s", code, body)
+	}
+	if code, _ := get("/auth/login"); code != http.StatusFound ||
+		!strings.HasPrefix(location, "https://github.com/login/oauth/authorize?") || !strings.Contains(location, "client_id=Iv23test") ||
+		!strings.Contains(location, "redirect_uri=https%3A%2F%2Fbench.example%2Fauth%2Fcallback") {
+		t.Errorf("login: %d %s", code, location)
+	}
+	if code, body := send("POST", "/webhooks/github", `{"zen": "unsigned"}`); code != http.StatusUnauthorized || !strings.Contains(body, "invalid signature") {
+		t.Errorf("unsigned webhook: %d %s", code, body)
 	}
 
 	stop()
@@ -95,7 +116,7 @@ func TestServe(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the API did not stop")
 	}
-	for _, want := range []string{"migrations applied", "msg=listening", "msg=request method=GET path=/api/me", "status=401", "shutting down", "server stopped"} {
+	for _, want := range []string{"migrations applied", `msg="GitHub App" client_id=Iv23test webhook=https://bench.example/webhooks/github`, "msg=listening", "msg=request method=GET path=/api/me", "status=401", "shutting down", "server stopped"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("no %q in the logs:\n%s", want, logs.String())
 		}
