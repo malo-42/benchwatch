@@ -46,7 +46,7 @@ type Worker struct {
 	WorkDir  string        // BENCHWATCH_WORK_DIR: absolute directory of the job checkouts; default <temp dir>/benchwatch-work
 	CacheDir string        // BENCHWATCH_CACHE_DIR: absolute directory of the Go module and build caches; default <user cache dir>/benchwatch
 	GitURL   string        // BENCHWATCH_GIT_URL: where to fetch a repository, with {owner} and {name}; default https://github.com/{owner}/{name}.git
-	Image    string        // BENCHWATCH_SANDBOX_IMAGE: the image of the containers; default golang:1.27.4
+	Image    string        // BENCHWATCH_SANDBOX_IMAGE: the image of the containers; default golang:1.27.5
 	CPUSet   string        // BENCHWATCH_SANDBOX_CPUSET: CPUs of the containers, like 2-3; default all
 	MemoryMB int64         // BENCHWATCH_SANDBOX_MEMORY_MB: memory of a container in MiB, swap included; default 2048
 	Pids     int64         // BENCHWATCH_SANDBOX_PIDS: processes of a container; default 512
@@ -83,7 +83,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		WorkDir:  r.dir("BENCHWATCH_WORK_DIR", filepath.Join(os.TempDir(), "benchwatch-work")),
 		CacheDir: r.dir("BENCHWATCH_CACHE_DIR", filepath.Join(cache, "benchwatch")),
 		GitURL:   r.str("BENCHWATCH_GIT_URL", "https://github.com/{owner}/{name}.git"),
-		Image:    r.str("BENCHWATCH_SANDBOX_IMAGE", "golang:1.27.4"),
+		Image:    r.str("BENCHWATCH_SANDBOX_IMAGE", "golang:1.27.5"),
 		CPUSet:   r.str("BENCHWATCH_SANDBOX_CPUSET", ""),
 		MemoryMB: r.integer("BENCHWATCH_SANDBOX_MEMORY_MB", 2048, 64, 1<<20),
 		Pids:     r.integer("BENCHWATCH_SANDBOX_PIDS", 512, 16, 1<<16),

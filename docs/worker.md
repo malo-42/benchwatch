@@ -108,7 +108,7 @@ Everything comes from environment variables, validated at startup: an invalid va
 | `BENCHWATCH_WORK_DIR` | `<temp dir>/benchwatch-work` | absolute directory of the job checkouts, removed after each job |
 | `BENCHWATCH_CACHE_DIR` | `<user cache dir>/benchwatch` | absolute directory of the Go module and build caches |
 | `BENCHWATCH_GIT_URL` | `https://github.com/{owner}/{name}.git` | where repositories are fetched from |
-| `BENCHWATCH_SANDBOX_IMAGE` | `golang:1.27.4` | image of the containers |
+| `BENCHWATCH_SANDBOX_IMAGE` | `golang:1.27.5` | image of the containers |
 | `BENCHWATCH_SANDBOX_CPUSET` | all CPUs | CPUs of the containers, like `2-3`; `GOMAXPROCS` follows |
 | `BENCHWATCH_SANDBOX_MEMORY_MB` | `2048` | memory of a container in MiB, swap included |
 | `BENCHWATCH_SANDBOX_PIDS` | `512` | processes of a container |

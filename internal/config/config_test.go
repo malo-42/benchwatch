@@ -25,7 +25,7 @@ func TestLoadWorkerDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.Workers != 1 || w.Image != "golang:1.27.4" || w.MemoryMB != 2048 || w.Pids != 512 ||
+	if w.Workers != 1 || w.Image != "golang:1.27.5" || w.MemoryMB != 2048 || w.Pids != 512 ||
 		w.Timeout != 30*time.Minute || w.Grace != 30*time.Second || w.LogLevel != slog.LevelInfo || w.LogFormat != "text" || w.PublicURL != "" ||
 		w.AdminAddr != "localhost:6061" {
 		t.Errorf("defaults = %+v", w)

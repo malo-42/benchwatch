@@ -2,6 +2,8 @@ module github.com/malo-42/benchwatch
 
 go 1.27.4
 
+toolchain go1.27.5
+
 require (
 	github.com/containerd/errdefs v1.0.0
 	github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b

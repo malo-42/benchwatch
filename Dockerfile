@@ -7,7 +7,7 @@
 # docs/deploy.md). The dashboard is not rebuilt here: web/dist is committed
 # and embedded in the API.
 
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 # Go cross-compiles: the build runs on the platform of the builder, for
 # the platform of the image.

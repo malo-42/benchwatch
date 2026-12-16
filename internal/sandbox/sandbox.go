@@ -26,7 +26,7 @@ const (
 	Label = "dev.benchwatch.sandbox"
 	// DefaultImage is the image used when Spec.Image is empty: the exact Go
 	// version of the project.
-	DefaultImage = "golang:1.27.4"
+	DefaultImage = "golang:1.27.5"
 	// CleanupDelay is the time given to each container removal.
 	CleanupDelay = 30 * time.Second
 	// DefaultMemory is the memory limit, swap included, when

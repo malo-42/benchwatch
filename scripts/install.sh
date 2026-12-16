@@ -10,7 +10,8 @@
 #   DRY_RUN=1          print the commands that would change the system, run none
 #   INSTALL_DOCKER=0   leave Docker alone
 #   INSTALL_NODE=0     leave Node.js alone (only the dashboard needs it)
-#   GO_VERSION         Go version (default: the go directive of go.mod)
+#   GO_VERSION         Go version (default: the toolchain directive of go.mod,
+#                      or its go directive)
 #   GOLANGCI_LINT_VERSION, SQLC_VERSION
 #                      pinned tool versions (defaults below)
 #   GO_DOWNLOAD_URL    where Go archives are downloaded (default: https://go.dev/dl)
@@ -26,6 +27,7 @@ NODE_MIN_VERSION=22.12.0 # Vite 8 and Vitest 5
 DRY_RUN=${DRY_RUN:-0}
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+GO_VERSION=${GO_VERSION:-$(sed -n 's/^toolchain go\([0-9][0-9.]*\)$/\1/p' "$root/go.mod")}
 GO_VERSION=${GO_VERSION:-$(sed -n 's/^go \([0-9][0-9.]*\)$/\1/p' "$root/go.mod")}
 GOROOT_DIR=/usr/local/go
 
@@ -72,7 +74,7 @@ is_wsl() {
 
 # --- checks ------------------------------------------------------------------
 
-[ -n "$GO_VERSION" ] || die "cannot read the go directive of $root/go.mod"
+[ -n "$GO_VERSION" ] || die "cannot read the Go version of $root/go.mod"
 if [ "$(id -u)" -eq 0 ]; then
 	[ -z "${SUDO_USER:-}" ] || die "run this script as yourself, without sudo: it calls sudo when needed"
 	sudo=()
