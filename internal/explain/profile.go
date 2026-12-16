@@ -55,7 +55,14 @@ func BenchPattern(name string) string {
 // -test.cpuprofile=<out>, and for SampleAllocs or SampleBytes
 // -test.memprofile=<out> -test.memprofilerate=1. Any other sampleType
 // returns ErrNoSampleType wrapped. out must be an absolute path.
+//
+// RunProfile is Runner{Exec: bench.Exec}.RunProfile.
 func RunProfile(ctx context.Context, bin bench.Binary, name, sampleType, benchtime, out string) error {
+	return local.RunProfile(ctx, bin, name, sampleType, benchtime, out)
+}
+
+// RunProfile is the function RunProfile, with r.Exec running the binary.
+func (r Runner) RunProfile(ctx context.Context, bin bench.Binary, name, sampleType, benchtime, out string) error {
 	if !filepath.IsAbs(out) {
 		return fmt.Errorf("explain: profile path %q is not absolute", out)
 	}
@@ -73,7 +80,7 @@ func RunProfile(ctx context.Context, bin bench.Binary, name, sampleType, benchti
 	default:
 		return fmt.Errorf("%w: %s", ErrNoSampleType, sampleType)
 	}
-	_, err := bench.Exec(ctx, bin.Dir, nil, bin.Path, args...)
+	_, err := r.Exec(ctx, bin.Dir, nil, bin.Path, args...)
 	return err
 }
 
