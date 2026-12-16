@@ -167,7 +167,7 @@ func newFixture(t *testing.T, edit func(map[string]string)) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := queue.Enqueue(ctx, s.Queries, KindMeasure, MeasurePayload{RunID: run.ID})
+	job, err := queue.Enqueue(ctx, s.Queries, queue.KindMeasure, queue.MeasurePayload{RunID: run.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

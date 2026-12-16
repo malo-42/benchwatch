@@ -97,7 +97,7 @@ func TestDockerWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := queue.Enqueue(ctx, s.Queries, KindMeasure, MeasurePayload{RunID: r.ID}); err != nil {
+	if _, err := queue.Enqueue(ctx, s.Queries, queue.KindMeasure, queue.MeasurePayload{RunID: r.ID}); err != nil {
 		t.Fatal(err)
 	}
 
