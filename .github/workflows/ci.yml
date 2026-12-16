@@ -1,0 +1,97 @@
+# Checks every push to main and every pull request: what make test-all
+# runs, plus known vulnerabilities and the images with docker compose.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the checks of the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    name: Go
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: benchwatch
+          POSTGRES_PASSWORD: benchwatch
+          POSTGRES_DB: benchwatch
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U benchwatch -d benchwatch"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
+      - name: go vet
+        run: go vet ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+      - name: Tests, with the race detector, PostgreSQL and Docker
+        env:
+          BENCHWATCH_TEST_DATABASE_URL: postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable
+        run: go test -race -count=1 ./...
+
+  vulnerabilities:
+    name: Known vulnerabilities
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: golang/govulncheck-action@v1
+        with:
+          go-version-file: go.mod
+
+  dashboard:
+    name: Dashboard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Types, tests, and web/dist up to date
+        run: make web-check
+
+  compose:
+    name: docker compose up
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start PostgreSQL, the API and the worker
+        run: docker compose up -d --build --wait --wait-timeout 600
+      - name: The API, the dashboard and the admin addresses answer
+        run: |
+          curl -fsS localhost:8080/readyz
+          page=$(curl -fsS localhost:8080/)
+          grep -q '<main id="app"' <<<"$page"
+          api=$(curl -fsS localhost:6060/metrics)
+          grep -q '^benchwatch_http_requests_total' <<<"$api"
+          curl -fsS localhost:6061/readyz
+          worker=$(curl -fsS localhost:6061/metrics)
+          grep -q '^benchwatch_queue_jobs' <<<"$worker"
+          docker compose run --rm --no-deps api -version
+      - name: Logs of the services
+        if: always()
+        run: docker compose logs --no-color
+      - name: Stop
+        if: always()
+        run: docker compose down --volumes
