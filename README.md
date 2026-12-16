@@ -2,7 +2,7 @@
 
 Continuous benchmarking for Go: catch performance regressions in every pull request and explain why a function got slower.
 
-> **Status:** `bw` v0.2 works on any Go repository with benchmarks, on your machine or in GitHub Actions. The hosted service is in progress: its worker already measures queued runs in containers.
+> **Status:** `bw` v0.2 works on any Go repository with benchmarks, on your machine or in GitHub Actions. The hosted service is in progress: its REST API and its worker already measure runs in containers and serve the results.
 
 ## Why
 
@@ -171,8 +171,9 @@ The job fails when a regression is found, even if the comment could not be publi
 | `internal/queue` | The job queue in PostgreSQL (`FOR UPDATE SKIP LOCKED`, `LISTEN/NOTIFY`, retries with backoff, heartbeats) and the worker pool with its graceful shutdown. |
 | `internal/config` | Loads and validates the configuration of the servers from environment variables. |
 | `cmd/worker` | Takes `measure` jobs: fetches both commits, measures them alternately in containers without network, compares, explains and stores the results. |
+| `internal/httpapi`, `cmd/api` | The REST API on the router of the standard library, with its own middlewares (request IDs, logs, panic recovery, rate limit, cross-origin protection, timeouts, sessions), a single error format, cursor pagination and an OpenAPI 3.1 description. |
 
-More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/sandbox.md](docs/sandbox.md), [docs/database.md](docs/database.md), [docs/worker.md](docs/worker.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
+More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/sandbox.md](docs/sandbox.md), [docs/database.md](docs/database.md), [docs/worker.md](docs/worker.md), [docs/api.md](docs/api.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
 
 ## Development
 
@@ -190,13 +191,13 @@ make test-all   # starts PostgreSQL, then go vet, golangci-lint and every test
 | `make check` | `go vet`, `golangci-lint` and `go test -race`, without PostgreSQL: the database tests are skipped |
 | `make test-all` | `make db`, then `go vet`, `golangci-lint` and `go test -race -count=1` on every package, database and Docker tests included (about 2 minutes) |
 | `make db` | starts PostgreSQL 18 with Docker Compose on `localhost:5432` |
-| `make test-db` | only the tests that need PostgreSQL (`internal/store`, `internal/queue`, `cmd/worker`) |
+| `make test-db` | only the tests that need PostgreSQL (`internal/store`, `internal/queue`, `internal/httpapi`, `cmd/worker`, `cmd/api`) |
 | `make sqlc` | regenerates the query code after a change in `internal/store/queries` ([docs/database.md](docs/database.md)) |
 | `make help` | lists every target |
 
 Tests that run `go`, `git` or Docker are skipped with `go test -short`. The Docker tests run when a daemon is reachable and are skipped otherwise; the first run pulls `golang:1.27.4`, which takes a while.
 
-To run the worker on your machine and give it a job, see [docs/worker.md](docs/worker.md#try-it).
+To run the worker on your machine and give it a job, see [docs/worker.md](docs/worker.md#try-it); to run the API and query it, see [docs/api.md](docs/api.md#running-it).
 
 To also run the benchmarks of a real project, point `BW_REAL_MODULE` at a clone:
 

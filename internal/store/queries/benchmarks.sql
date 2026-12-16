@@ -1,0 +1,51 @@
+-- The history of a repository is made of its finished runs that are not the
+-- head of a pull request: base commits, pushes to the default branch and
+-- runs requested without a pull request number. The measurements are
+-- returned raw, one array per unit, so that the medians are computed with
+-- the statistics of internal/stats. An array of a unit that was not measured
+-- is NULL.
+
+-- name: ListBenchmarks :many
+-- ListBenchmarks returns each benchmark of the repository with the samples
+-- of its latest measurement.
+WITH latest AS (
+    SELECT DISTINCT ON (s.package, s.benchmark)
+           s.package, s.benchmark, r.id AS run_id, r.commit_sha, r.finished_at
+    FROM samples s JOIN runs r ON r.id = s.run_id
+    WHERE r.repository_id = @repository_id AND r.status = 'done' AND r.pr_number IS NULL
+    ORDER BY s.package, s.benchmark, r.finished_at DESC, r.id DESC
+)
+SELECT l.package, l.benchmark, l.run_id, l.commit_sha, l.finished_at::timestamptz AS measured_at,
+       array_agg(s.ns_per_op ORDER BY s.iteration)::float8[] AS ns_per_op,
+       array_agg(s.bytes_per_op ORDER BY s.iteration) FILTER (WHERE s.bytes_per_op IS NOT NULL)::float8[] AS bytes_per_op,
+       array_agg(s.allocs_per_op ORDER BY s.iteration) FILTER (WHERE s.allocs_per_op IS NOT NULL)::float8[] AS allocs_per_op
+FROM latest l
+JOIN samples s ON s.run_id = l.run_id AND s.package = l.package AND s.benchmark = l.benchmark
+GROUP BY l.package, l.benchmark, l.run_id, l.commit_sha, l.finished_at
+ORDER BY l.package, l.benchmark;
+
+-- name: ListBenchmarkPackages :many
+-- ListBenchmarkPackages returns the packages that have a benchmark of this
+-- name in the history of the repository.
+SELECT DISTINCT s.package
+FROM samples s JOIN runs r ON r.id = s.run_id
+WHERE r.repository_id = @repository_id AND r.status = 'done' AND r.pr_number IS NULL
+  AND s.benchmark = @benchmark
+ORDER BY s.package;
+
+-- name: BenchmarkHistory :many
+-- BenchmarkHistory returns the samples of a benchmark, one row per run,
+-- newest first, before the cursor (before_finished, before_id) if it is
+-- given.
+SELECT r.id AS run_id, r.commit_sha, r.finished_at::timestamptz AS measured_at,
+       array_agg(s.ns_per_op ORDER BY s.iteration)::float8[] AS ns_per_op,
+       array_agg(s.bytes_per_op ORDER BY s.iteration) FILTER (WHERE s.bytes_per_op IS NOT NULL)::float8[] AS bytes_per_op,
+       array_agg(s.allocs_per_op ORDER BY s.iteration) FILTER (WHERE s.allocs_per_op IS NOT NULL)::float8[] AS allocs_per_op
+FROM runs r JOIN samples s ON s.run_id = r.id
+WHERE r.repository_id = @repository_id AND r.status = 'done' AND r.pr_number IS NULL
+  AND s.package = @package AND s.benchmark = @benchmark
+  AND (sqlc.narg(before_finished)::timestamptz IS NULL
+       OR (r.finished_at, r.id) < (sqlc.narg(before_finished)::timestamptz, sqlc.narg(before_id)::bigint))
+GROUP BY r.id, r.commit_sha, r.finished_at
+ORDER BY r.finished_at DESC, r.id DESC
+LIMIT @max_rows;

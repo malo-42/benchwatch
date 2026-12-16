@@ -21,14 +21,6 @@ import (
 	"github.com/malo-42/benchwatch/internal/store"
 )
 
-// KindMeasure is the kind of the jobs that measure a run against its base.
-const KindMeasure = "measure"
-
-// MeasurePayload is the payload of a measure job.
-type MeasurePayload struct {
-	RunID int64 `json:"run_id"` // a run with a base_sha
-}
-
 // Sandbox runs commands in isolation. *sandbox.Docker is one: each Exec
 // creates a container and removes it.
 type Sandbox interface {
@@ -75,7 +67,7 @@ var errNoWork = errors.New("nothing to do")
 // Any other problem puts the run back in the queue while the job has
 // attempts left, and fails it after the last one.
 func (m *Measurer) Handle(ctx context.Context, job store.Job) error {
-	var p MeasurePayload
+	var p queue.MeasurePayload
 	if err := json.Unmarshal(job.Payload, &p); err != nil {
 		return queue.Permanent(fmt.Errorf("payload: %w", err))
 	}

@@ -60,3 +60,48 @@ func TestLoadWorkerInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadAPI(t *testing.T) {
+	a, err := LoadAPI(env(map[string]string{"DATABASE_URL": "postgres://db/bw"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Addr != ":8080" || a.PublicURL != "http://localhost:8080" || a.SessionTTL != 720*time.Hour ||
+		a.RateLimit != 20 || a.RateBurst != 40 || a.TrustProxy || a.Grace != 30*time.Second || a.SecureCookies() {
+		t.Errorf("defaults = %+v", a)
+	}
+
+	a, err = LoadAPI(env(map[string]string{
+		"DATABASE_URL": "postgres://db/bw", "BENCHWATCH_ADDR": "127.0.0.1:9000",
+		"BENCHWATCH_PUBLIC_URL": "https://bench.example.com/", "BENCHWATCH_SESSION_TTL": "24h",
+		"BENCHWATCH_RATE_LIMIT": "2.5", "BENCHWATCH_RATE_BURST": "5", "BENCHWATCH_TRUST_PROXY": "true",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Addr != "127.0.0.1:9000" || a.PublicURL != "https://bench.example.com" || a.SessionTTL != 24*time.Hour ||
+		a.RateLimit != 2.5 || a.RateBurst != 5 || !a.TrustProxy || !a.SecureCookies() {
+		t.Errorf("values = %+v", a)
+	}
+}
+
+func TestLoadAPIInvalid(t *testing.T) {
+	_, err := LoadAPI(env(map[string]string{
+		"BENCHWATCH_PUBLIC_URL": "https://bench.example.com/app", "BENCHWATCH_SESSION_TTL": "10m",
+		"BENCHWATCH_RATE_LIMIT": "0", "BENCHWATCH_RATE_BURST": "many", "BENCHWATCH_TRUST_PROXY": "maybe",
+	}))
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+	for _, name := range []string{"DATABASE_URL", "BENCHWATCH_PUBLIC_URL", "BENCHWATCH_SESSION_TTL",
+		"BENCHWATCH_RATE_LIMIT", "BENCHWATCH_RATE_BURST", "BENCHWATCH_TRUST_PROXY"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("the error does not report %s:\n%v", name, err)
+		}
+	}
+	for _, u := range []string{"ftp://x", "localhost:8080", "https://", "https://u:p@x"} {
+		if _, err := LoadAPI(env(map[string]string{"DATABASE_URL": "x", "BENCHWATCH_PUBLIC_URL": u})); err == nil {
+			t.Errorf("BENCHWATCH_PUBLIC_URL=%q accepted", u)
+		}
+	}
+}

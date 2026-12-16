@@ -1,0 +1,139 @@
+# REST API
+
+`cmd/api` serves the REST API of benchwatch: the repositories a user can see, the history of their benchmarks, the runs with their verdicts and probable causes, and the settings of a repository. It is built on `net/http` alone: the router of the standard library (`http.ServeMux` with methods and wildcards) and middlewares of its own, in `internal/httpapi`.
+
+The full description is [internal/httpapi/openapi.json](../internal/httpapi/openapi.json) (OpenAPI 3.1), also served at `GET /api/openapi.json`. A test checks that it documents every route and only them, and the response bodies of the tests are checked against its schemas.
+
+## Running it
+
+```sh
+make db
+DATABASE_URL='postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable' go run ./cmd/api
+```
+
+It applies the migrations, listens on `:8080` and stops gracefully on `SIGTERM` or Ctrl+C: it stops accepting connections and gives the running requests `BENCHWATCH_SHUTDOWN_GRACE` to finish.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | required | PostgreSQL URL |
+| `BENCHWATCH_ADDR` | `:8080` | address to listen on |
+| `BENCHWATCH_PUBLIC_URL` | `http://localhost:8080` | the origin users open, without a path; the session cookie is `Secure` when it is `https` |
+| `BENCHWATCH_SESSION_TTL` | `720h` | lifetime of a session, 1h to 8760h |
+| `BENCHWATCH_RATE_LIMIT` | `20` | requests per second allowed to one client on `/api` |
+| `BENCHWATCH_RATE_BURST` | `40` | requests one client may send at once |
+| `BENCHWATCH_TRUST_PROXY` | `false` | behind a reverse proxy: the client address is the last one of `X-Forwarded-For` |
+| `BENCHWATCH_SHUTDOWN_GRACE` | `30s` | time given to running requests on `SIGTERM` |
+| `BENCHWATCH_LOG_LEVEL`, `BENCHWATCH_LOG_FORMAT` | `info`, `text` | like the worker |
+
+## Endpoints
+
+| Method and path | Permission | What it does |
+| --- | --- | --- |
+| `GET /healthz` | none | liveness: the process answers |
+| `GET /readyz` | none | readiness: the database answers within 2 seconds, `503` otherwise |
+| `GET /api/openapi.json` | none | the description of the API |
+| `GET /api/me` | session | the signed-in user |
+| `POST /api/logout` | session | ends the session and deletes its cookie, `204` |
+| `GET /api/repos` | session | the repositories the user can see, by owner and name, paginated |
+| `GET /api/repos/{id}` | read | one repository, its settings with the defaults filled in, and the permission of the user |
+| `PATCH /api/repos/{id}/settings` | admin | changes the settings with a JSON merge patch |
+| `GET /api/repos/{id}/benchmarks` | read | every benchmark with the medians of its latest measurement |
+| `GET /api/repos/{id}/benchmarks/{name}/history` | read | the medians of one benchmark, run after run, newest first, paginated |
+| `GET /api/repos/{id}/runs` | read | the runs, the most recent first, paginated |
+| `POST /api/repos/{id}/runs` | write | measures a commit against a base: creates the run and its job, `202` with `Location` |
+| `GET /api/runs/{id}` | read | a run with its comparisons (regressions first) and the count of each verdict |
+| `GET /api/comparisons/{id}` | read | a comparison with its probable causes, the most likely first |
+
+The history of a repository is made of its finished runs that are not the head of a pull request: base commits measured with a pull request, pushes to the default branch, and runs requested without `pr_number`. Medians are computed by `internal/stats` from the raw samples, like everywhere else in benchwatch. A unit that was not measured is `null`.
+
+A benchmark name may contain a `/` (`Encode/json-8`): send it as `%2F` in the path. When two packages have a benchmark with the same name, add `?package=`; otherwise the API answers `400` and lists the packages.
+
+## Sessions and permissions
+
+Every route under `/api` needs a session, except `/api/openapi.json`. A session is a random token in the `bw_session` cookie: `HttpOnly` (scripts cannot read it), `SameSite=Lax` (other sites cannot send it with their forms), `Secure` when the public URL is `https`. The database only keeps the SHA-256 of the token, so reading the `sessions` table gives no access. Expired sessions are refused, and deleted every hour.
+
+Users sign in with GitHub, which creates the session and copies their permission on each repository into `repository_access`:
+
+| Permission | Allows |
+| --- | --- |
+| `read` | seeing the repository, its benchmarks, runs and comparisons |
+| `write` | also requesting runs |
+| `admin` | also changing the settings |
+
+A repository the user cannot see answers `404`, exactly like one that does not exist, so that its existence does not leak. A permission that is too weak answers `403`.
+
+To try the API before signing in with GitHub exists, create a user, a session with the token `dev-token` and an access by hand:
+
+```sh
+docker compose exec -T db psql -U benchwatch <<'SQL'
+INSERT INTO users (github_id, login) VALUES (1, 'me');
+INSERT INTO sessions (token_hash, user_id, expires_at)
+VALUES (sha256('dev-token'::bytea), 1, now() + interval '1 day');
+INSERT INTO repository_access (user_id, repository_id, permission) VALUES (1, 1, 'admin');
+SQL
+curl -b bw_session=dev-token localhost:8080/api/repos
+```
+
+## Errors
+
+Every error, whatever its cause, has the same shape and the `Content-Type: application/json`:
+
+```json
+{"error": {"code": "invalid_request", "message": "the request has invalid values", "request_id": "YJSZOAVWXDS6FYOAX6I2YMXYHZ",
+  "details": [{"field": "count", "message": "count 2 is not between 4 and 100"}]}}
+```
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `bad_request` | malformed JSON, query parameter or cursor, ambiguous benchmark |
+| 401 | `unauthorized` | no session, or an expired one |
+| 403 | `forbidden` | permission too weak, or a cross-origin request |
+| 404 | `not_found` | no such resource or route, or one the user cannot see |
+| 405 | `method_not_allowed` | a known path with another method; the `Allow` header lists the right ones |
+| 413 | `payload_too_large` | a body over 64 KiB |
+| 415 | `unsupported_media_type` | a body that is not sent as JSON |
+| 422 | `invalid_request` | well-formed JSON with invalid values, one entry per field in `details` |
+| 429 | `rate_limited` | too many requests; wait `Retry-After` seconds |
+| 500 | `internal` | a bug; the message never contains internal details, the logs do |
+| 503 | `unavailable` | the database cannot be reached, or the request took longer than 10 seconds |
+
+Clients rely on `code`; `message` is for humans and may change. `request_id` is also in the `X-Request-ID` header and in the log line of the request: quote it when you report a problem.
+
+## Pagination
+
+Lists answer `{"items": [...], "next_cursor": "..."}`. To get the next page, send the same request with `cursor=<next_cursor>`; `next_cursor` is `null` on the last page. `limit` sets the page size (30 by default and at most 100; 100 and 500 for a history). A cursor is opaque: it encodes the sort key of the last item, so pages stay consistent while new runs arrive, which an offset would not.
+
+## Protections
+
+| Protection | How |
+| --- | --- |
+| Rate limit | a token bucket per client address on `/api`: `BENCHWATCH_RATE_BURST` requests at once, then `BENCHWATCH_RATE_LIMIT` per second. Health checks are not limited. |
+| Cross-site request forgery | `POST` and `PATCH` from another origin are refused (`http.CrossOriginProtection`, based on `Sec-Fetch-Site` and `Origin`), on top of `SameSite=Lax`. |
+| Slow clients | server timeouts: 5 s to send the headers, 30 s to send the request, 60 s to write the response, 2 min idle, 64 KiB of headers. |
+| Slow requests | each API request gets a 10 s context, passed down to every database query. |
+| Large bodies | 64 KiB at most; unknown JSON fields are refused. |
+| Panics | a panic in a handler gives a `500` and a log line with the stack; the server keeps running. |
+
+## Logs
+
+Every request is logged once it is answered, with `log/slog`:
+
+```text
+level=INFO msg=request method=GET path=/api/repos/1/runs route="GET /api/repos/{id}/runs" status=200 bytes=1203 duration=2.1ms request_id=… user=1
+```
+
+`route` is the pattern of the route, which groups requests better than the path. Server errors are logged at `ERROR` with their cause, health checks at `DEBUG`.
+
+## Examples
+
+```sh
+B=localhost:8080; C="curl -s -b bw_session=dev-token"
+$C $B/api/repos/1/benchmarks
+$C "$B/api/repos/1/benchmarks/UUID_String-4/history?limit=20"
+$C -X PATCH -H 'Content-Type: application/merge-patch+json' -d '{"count": 12, "bench": null}' $B/api/repos/1/settings
+$C -X POST -H 'Content-Type: application/json' \
+   -d '{"commit_sha": "<full hash>", "base_sha": "<full hash>"}' $B/api/repos/1/runs
+$C $B/api/runs/5
+```
+
+In a merge patch, a field set to `null` goes back to the default of benchwatch, and a missing field stays as it is. The settings are validated as a whole: an invalid value changes nothing.

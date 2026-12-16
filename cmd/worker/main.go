@@ -85,7 +85,7 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 	pool := &queue.Pool{
 		Queue:   queue.New(st.Queries, cfg.ID),
 		DB:      st.Pool(),
-		Kinds:   []string{KindMeasure},
+		Kinds:   []string{queue.KindMeasure},
 		Handler: m.Handle,
 		Workers: cfg.Workers,
 		Grace:   cfg.Grace,

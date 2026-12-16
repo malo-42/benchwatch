@@ -31,3 +31,4 @@ overrides:
       base_sha: BaseSHA
       github_id: GitHubID
       pr_number: PRNumber
+      avatar_url: AvatarURL

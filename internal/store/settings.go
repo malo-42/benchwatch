@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
+	"unicode"
 )
 
 // Settings are the measurement settings of a repository, stored as JSON in
@@ -66,6 +68,10 @@ func (s Settings) Validate() error {
 	}
 	if _, err := regexp.Compile(s.Bench); err != nil {
 		bad("bench %q is not a valid regexp", s.Bench)
+	}
+	// The pattern is an argument of go list: it must not be read as a flag.
+	if strings.HasPrefix(s.Packages, "-") || strings.ContainsFunc(s.Packages, unicode.IsSpace) {
+		bad("packages %q is not a package pattern", s.Packages)
 	}
 	return errors.Join(errs...)
 }

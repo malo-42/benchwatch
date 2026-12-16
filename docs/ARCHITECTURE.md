@@ -82,7 +82,24 @@ sequenceDiagram
     W->>GH: 6. check (green or red) and single PR comment
 ```
 
-Steps 3 to 5 run today: the job queue, the worker pool and the measure job are described in [worker.md](worker.md).
+Steps 3 to 5 run today: the job queue, the worker pool and the measure job are described in [worker.md](worker.md), and the REST API that serves the results in [api.md](api.md).
+
+## REST API
+
+`cmd/api` builds its dependencies by hand in `main.go` (store, `httpapi.Server`, `http.Server`) and serves `internal/httpapi`. Each request goes through the same chain:
+
+| Layer | Role |
+| --- | --- |
+| request ID | reuses a valid `X-Request-ID` or creates one, sends it back, puts it in the context |
+| log | one `slog` line per request, with the route pattern, the status, the duration and the user |
+| recover | a panic becomes a `500` and a log line with the stack |
+| router | `http.ServeMux`; an unknown path or method gets the JSON error format too |
+| rate limit | a token bucket per client address (`/api` only) |
+| cross-origin | `http.CrossOriginProtection` refuses `POST` and `PATCH` from other origins |
+| timeout | a 10 s context, passed down to the database |
+| session | the `bw_session` cookie, looked up by its hash; the user goes in the context |
+
+Handlers return an error instead of writing one; a single function turns any error into the JSON error format, and hides the details of unexpected ones. Repositories that a user cannot see answer `404`, like those that do not exist.
 
 ## Security
 

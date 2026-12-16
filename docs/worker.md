@@ -1,6 +1,6 @@
 # Worker and job queue
 
-`cmd/worker` takes jobs from a queue stored in PostgreSQL and runs them: today, one kind of job, `measure`, which measures a run against its base in Docker containers, compares the two versions, explains the regressions and stores everything. The API (chapter 13) and the GitHub App (chapter 14) will enqueue these jobs; until then, you can enqueue one by hand (see [Try it](#try-it)).
+`cmd/worker` takes jobs from a queue stored in PostgreSQL and runs them: today, one kind of job, `measure`, which measures a run against its base in Docker containers, compares the two versions, explains the regressions and stores everything. The API enqueues them (`POST /api/repos/{id}/runs`, see [api.md](api.md)), and so will the GitHub App for each pull request; you can also enqueue one by hand (see [Try it](#try-it)).
 
 ## The queue
 
