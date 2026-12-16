@@ -10,6 +10,7 @@ It ships as a standalone CLI, `bw`, and as a service made of a GitHub App, an AP
 flowchart LR
     GH[GitHub] -- webhooks --> API[cmd/api]
     API -- sign-in --> GH
+    B[Browser] -- dashboard, REST, SSE --> API
     API <-- jobs, results --> PG[(PostgreSQL)]
     W[cmd/worker] <-- jobs, results --> PG
     W -- runs code in --> D[Docker containers]
@@ -40,7 +41,8 @@ flowchart LR
 | `internal/store` | Provides access to the database ([data model](database.md)). |
 | `internal/queue` | Manages the job queue in PostgreSQL. |
 | `internal/config` | Loads and validates the configuration. |
-| `internal/httpapi` | Serves the REST API, webhooks and real-time events. |
+| `internal/httpapi` | Serves the REST API, webhooks, real-time events and the dashboard. |
+| `web` | The dashboard, in TypeScript, and its build embedded with `go:embed`. |
 
 Dependency rules, enforced by `depguard` in `.golangci.yml`:
 
@@ -82,7 +84,7 @@ sequenceDiagram
     W->>GH: 6. check (green or red) and single PR comment
 ```
 
-Every step runs today. The GitHub App is described in [github-app.md](github-app.md), the job queue, the worker pools and the measure and publish jobs in [worker.md](worker.md), and the REST API that serves the results in [api.md](api.md). Only the worker publishes to GitHub, through `publish` jobs ([ADR 0004](adr/0004-github-par-les-jobs.md)).
+Every step runs today, and the dashboard follows each run live. The GitHub App is described in [github-app.md](github-app.md), the job queue, the worker pools and the measure and publish jobs in [worker.md](worker.md), the REST API that serves the results in [api.md](api.md), and the dashboard in [dashboard.md](dashboard.md). Only the worker publishes to GitHub, through `publish` jobs ([ADR 0004](adr/0004-github-par-les-jobs.md)).
 
 ## REST API
 
@@ -101,6 +103,8 @@ Every step runs today. The GitHub App is described in [github-app.md](github-app
 
 `POST /webhooks/github` only gets the timeout: GitHub is not rate limited, and the signature of each delivery replaces the session.
 
+`GET /api/runs/{id}/events` streams the life of a run as server-sent events. PostgreSQL announces each new run and each change of status on the channel `run_events` (a trigger), and the worker its phases; one connection per API process listens and fans the events out to the streams of each run, without ever waiting for a slow one ([ADR 0005](adr/0005-sse-et-front-sans-framework.md)). Every `GET` outside `/api`, `/auth` and `/webhooks` gets the dashboard, embedded in the binary ([dashboard.md](dashboard.md)).
+
 Handlers return an error instead of writing one; a single function turns any error into the JSON error format, and hides the details of unexpected ones. Repositories that a user cannot see answer `404`, like those that do not exist.
 
 ## Security
@@ -118,3 +122,4 @@ Pull requests from forks run only when their author is an owner, a member or a c
 - [ADR 0002: Regressions are judged with Mann-Whitney and a 5% threshold](adr/0002-mann-whitney.md)
 - [ADR 0003: The CLI comes first](adr/0003-cli-d-abord.md)
 - [ADR 0004: The worker publishes to GitHub through jobs](adr/0004-github-par-les-jobs.md)
+- [ADR 0005: Server-sent events, and a dashboard without a framework](adr/0005-sse-et-front-sans-framework.md)

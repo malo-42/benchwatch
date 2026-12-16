@@ -1,6 +1,6 @@
 # REST API
 
-`cmd/api` serves the REST API of benchwatch: the repositories a user can see, the history of their benchmarks, the runs with their verdicts and probable causes, and the settings of a repository. It also receives the webhooks of the GitHub App and signs users in with GitHub ([github-app.md](github-app.md)). It is built on `net/http` alone: the router of the standard library (`http.ServeMux` with methods and wildcards) and middlewares of its own, in `internal/httpapi`.
+`cmd/api` serves the REST API of benchwatch: the repositories a user can see, the history of their benchmarks, the runs with their verdicts and probable causes, live events of the runs, and the settings of a repository. It also receives the webhooks of the GitHub App, signs users in with GitHub ([github-app.md](github-app.md)), and serves the dashboard on every other path ([dashboard.md](dashboard.md)). It is built on `net/http` alone: the router of the standard library (`http.ServeMux` with methods and wildcards) and middlewares of its own, in `internal/httpapi`.
 
 The full description is [internal/httpapi/openapi.json](../internal/httpapi/openapi.json) (OpenAPI 3.1), also served at `GET /api/openapi.json`. A test checks that it documents every route and only them, and the response bodies of the tests are checked against its schemas.
 
@@ -11,7 +11,7 @@ make db
 DATABASE_URL='postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable' go run ./cmd/api
 ```
 
-It applies the migrations, listens on `:8080` and stops gracefully on `SIGTERM` or Ctrl+C: it stops accepting connections and gives the running requests `BENCHWATCH_SHUTDOWN_GRACE` to finish.
+It applies the migrations, listens on `:8080` and stops gracefully on `SIGTERM` or Ctrl+C: it stops accepting connections, ends the event streams and gives the running requests `BENCHWATCH_SHUTDOWN_GRACE` to finish. Open <http://localhost:8080> for the dashboard.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -42,14 +42,15 @@ It applies the migrations, listens on `:8080` and stops gracefully on `SIGTERM` 
 | `GET /api/repos` | session | the repositories the user can see, by owner and name, paginated |
 | `GET /api/repos/{id}` | read | one repository, its settings with the defaults filled in, and the permission of the user |
 | `PATCH /api/repos/{id}/settings` | admin | changes the settings with a JSON merge patch |
-| `GET /api/repos/{id}/benchmarks` | read | every benchmark with the medians of its latest measurement |
-| `GET /api/repos/{id}/benchmarks/{name}/history` | read | the medians of one benchmark, run after run, newest first, paginated |
+| `GET /api/repos/{id}/benchmarks` | read | every benchmark with the medians of its latest measurement, the one of the most recent commit |
+| `GET /api/repos/{id}/benchmarks/{name}/history` | read | the medians of one benchmark, one point per commit, newest commit first, paginated |
 | `GET /api/repos/{id}/runs` | read | the runs, the most recent first, paginated |
 | `POST /api/repos/{id}/runs` | write | measures a commit against a base: creates the run, its job and its check run on GitHub, `202` with `Location` |
 | `GET /api/runs/{id}` | read | a run with its comparisons (regressions first) and the count of each verdict |
+| `GET /api/runs/{id}/events` | read | the life of a run as server-sent events: the run at each change of status, and the progress of the worker; ends when the run is over ([dashboard.md](dashboard.md#live-progress)) |
 | `GET /api/comparisons/{id}` | read | a comparison with its probable causes, the most likely first |
 
-The history of a repository is made of its finished runs that are not the head of a pull request: base commits measured with a pull request, pushes to the default branch, and runs requested without `pr_number`. Medians are computed by `internal/stats` from the raw samples, like everywhere else in benchwatch. A unit that was not measured is `null`.
+The history of a repository is made of its finished runs that are not the head of a pull request: base commits measured with a pull request, pushes to the default branch, and runs requested without `pr_number`. A commit measured several times, as the head of a push and then as the base of the next one, appears once, with its latest measurement. The points follow the dates of the commits (`committed_at`, which the worker reads with git), or the date of the measurement for a run whose commit date is unknown. Medians are computed by `internal/stats` from the raw samples, like everywhere else in benchwatch. A unit that was not measured is `null`.
 
 A run is `waiting` (a pull request from a fork, until a maintainer approves it), `queued`, `running`, then `done` or `failed`; a run that a newer commit or the closing of its pull request made useless before it started is `cancelled`, with the reason in `error`.
 
@@ -120,7 +121,9 @@ Lists answer `{"items": [...], "next_cursor": "..."}`. To get the next page, sen
 | Forged sign-ins | the `state` must match the one of the `bw_oauth` cookie of the browser, and the code is bound to its PKCE verifier. |
 | Cross-site request forgery | `POST` and `PATCH` from another origin are refused (`http.CrossOriginProtection`, based on `Sec-Fetch-Site` and `Origin`), on top of `SameSite=Lax`. |
 | Slow clients | server timeouts: 5 s to send the headers, 30 s to send the request, 60 s to write the response, 2 min idle, 64 KiB of headers. |
-| Slow requests | each API request gets a 10 s context, passed down to every database query. |
+| Slow requests | each API request gets a 10 s context, passed down to every database query. An event stream has no such limit, and no write timeout, but ends after 30 minutes; the browser opens it again. |
+| Too many streams | an API process serves at most 1,000 event streams at once, then answers `503`. Each one costs a goroutine and a few kilobytes; they all share one PostgreSQL connection. |
+| Injected pages | the dashboard is sent with a strict `Content-Security-Policy`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin` ([dashboard.md](dashboard.md#security)). |
 | Large bodies | 64 KiB at most, 25 MiB for webhooks like GitHub; unknown JSON fields are refused. |
 | Panics | a panic in a handler gives a `500` and a log line with the stack; the server keeps running. |
 
@@ -144,6 +147,7 @@ $C -X PATCH -H 'Content-Type: application/merge-patch+json' -d '{"count": 12, "b
 $C -X POST -H 'Content-Type: application/json' \
    -d '{"commit_sha": "<full hash>", "base_sha": "<full hash>"}' $B/api/repos/1/runs
 $C $B/api/runs/5
+$C -N $B/api/runs/5/events    # -N: print each event as it comes
 ```
 
 In a merge patch, a field set to `null` goes back to the default of benchwatch, and a missing field stays as it is. The settings are validated as a whole: an invalid value changes nothing.

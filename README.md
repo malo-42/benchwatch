@@ -161,6 +161,12 @@ The job fails when a regression is found, even if the comment could not be publi
 
 If you host benchwatch, install it as a GitHub App instead: every pull request is measured on your machine, against its merge base, in containers without network, with no workflow to add. Each commit gets a `benchwatch` check run, green or red, and the pull request gets a single comment that is updated at each commit. Pull requests from forks wait until a maintainer adds the label `benchwatch:run`. Users sign in with GitHub and get, on each repository, the role they have there. To create the App and configure benchwatch, see [docs/github-app.md](docs/github-app.md).
 
+## Dashboard
+
+The API serves a dashboard: the history of each benchmark, commit after commit, and each run with its verdicts, live while it is measured, and the probable causes of each regression. Sign in with GitHub, and you see the repositories you can see there. See [docs/dashboard.md](docs/dashboard.md).
+
+![A run of a pull request in the dashboard](docs/images/dashboard-run.png)
+
 ## How it works
 
 | Package | Role |
@@ -175,9 +181,10 @@ If you host benchwatch, install it as a GitHub App instead: every pull request i
 | `internal/queue` | The job queue in PostgreSQL (`FOR UPDATE SKIP LOCKED`, `LISTEN/NOTIFY`, retries with backoff, heartbeats) and the worker pool with its graceful shutdown. |
 | `internal/config` | Loads and validates the configuration of the servers from environment variables. |
 | `cmd/worker` | Takes `measure` jobs: fetches both commits, measures them alternately in containers without network, compares, explains and stores the results. Then publishes them on GitHub through `publish` jobs. |
-| `internal/httpapi`, `cmd/api` | The REST API on the router of the standard library, with its own middlewares (request IDs, logs, panic recovery, rate limit, cross-origin protection, timeouts, sessions), a single error format, cursor pagination and an OpenAPI 3.1 description. It also receives the webhooks of the GitHub App and signs users in with GitHub. |
+| `internal/httpapi`, `cmd/api` | The REST API on the router of the standard library, with its own middlewares (request IDs, logs, panic recovery, rate limit, cross-origin protection, timeouts, sessions), a single error format, cursor pagination and an OpenAPI 3.1 description. It also receives the webhooks of the GitHub App, signs users in with GitHub, streams the life of each run as server-sent events, and serves the dashboard. |
+| `web` | The dashboard: TypeScript in `strict` mode built by Vite, with a client generated from the OpenAPI description, embedded in `cmd/api` with `go:embed`. |
 
-More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/sandbox.md](docs/sandbox.md), [docs/database.md](docs/database.md), [docs/worker.md](docs/worker.md), [docs/api.md](docs/api.md), [docs/github-app.md](docs/github-app.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
+More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/sandbox.md](docs/sandbox.md), [docs/database.md](docs/database.md), [docs/worker.md](docs/worker.md), [docs/api.md](docs/api.md), [docs/github-app.md](docs/github-app.md), [docs/dashboard.md](docs/dashboard.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
 
 ## Development
 

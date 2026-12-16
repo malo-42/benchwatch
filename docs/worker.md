@@ -69,6 +69,10 @@ The payload is `{"run_id": N}`, where run `N` has a `base_sha`, or `{"run_id": N
 
 Each change of the status of the run (`running`, `done`, `failed`, back to `queued`) enqueues a `publish` job in the same transaction.
 
+While it works, the job announces its phases on the PostgreSQL channel `run_events`, for the dashboard: `fetching`, `compiling`, `measuring` at the start of each round (round 3 of 10), and `explaining` ([dashboard.md](dashboard.md#live-progress)). An announcement that fails is logged and the job goes on: the progress is a convenience, the results are not.
+
+After fetching, the job reads the committer date of both commits with git. The head run gets it when it starts and the base run when it is recorded (`runs.committed_at`), so that the history of a benchmark follows the order of the commits, not the order of the measurements. A date that git cannot give is logged and left out.
+
 Failures:
 
 | Problem | Result |
@@ -113,6 +117,7 @@ Everything comes from environment variables, validated at startup: an invalid va
 | `BENCHWATCH_GITHUB_CLIENT_ID` | none | the GitHub App; without it, nothing is published and repositories are fetched without a token |
 | `BENCHWATCH_GITHUB_PRIVATE_KEY_FILE` or `BENCHWATCH_GITHUB_PRIVATE_KEY` | none | the private key of the App, required with the client ID ([github-app.md](github-app.md#configure-benchwatch)) |
 | `BENCHWATCH_GITHUB_API_URL`, `BENCHWATCH_GITHUB_URL` | `https://api.github.com`, `https://github.com` | the GitHub to talk to; the token is only sent when `BENCHWATCH_GIT_URL` points at `BENCHWATCH_GITHUB_URL` |
+| `BENCHWATCH_PUBLIC_URL` | none | the address of the dashboard, like `https://bench.example.com`; with it, each check run gets a **Details** link to its run, and the comment a link at the bottom |
 
 At startup the worker applies the migrations, removes the containers that a killed worker left behind, pulls the image if it is missing, then starts the pool.
 

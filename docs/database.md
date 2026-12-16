@@ -32,6 +32,7 @@ erDiagram
         text go_version
         timestamptz started_at
         timestamptz finished_at
+        timestamptz committed_at
     }
     samples {
         bigint run_id PK
@@ -70,7 +71,7 @@ erDiagram
 | Table | Role |
 | --- | --- |
 | `repositories` | A connected GitHub repository. `github_id` is the stable key: a renamed repository keeps its row and its settings. |
-| `runs` | One execution on a commit: `queued`, then `running`, then `done` or `failed`. A run of a fork starts `waiting` for a maintainer, and a run that a newer commit made useless before it started is `cancelled`. A pull request has a run for each head commit, with `base_sha` and `pr_number`; `base_sha` becomes the merge base that was measured. |
+| `runs` | One execution on a commit: `queued`, then `running`, then `done` or `failed`. A run of a fork starts `waiting` for a maintainer, and a run that a newer commit made useless before it started is `cancelled`. A pull request has a run for each head commit, with `base_sha` and `pr_number`; `base_sha` becomes the merge base that was measured. `committed_at` is the committer date of the commit, which orders the history of the benchmarks. |
 | `samples` | One raw measurement of one benchmark. Raw samples are kept, so verdicts can be computed again with other settings. |
 | `comparisons` | The verdict of one benchmark and one unit, head run against base run, with the medians, the change and the p-value. |
 | `findings` | A probable cause of a regression, with its evidence and its score. |
@@ -97,6 +98,19 @@ Migrations live in `migrations/`, named `NNNN_description.sql` and numbered from
 - a database that has a migration the binary does not know is refused (`ErrSchemaTooNew`): an old binary never runs on a newer schema.
 
 A merged migration is never edited: a change is a new file. Statements that cannot run in a transaction, like `CREATE INDEX CONCURRENTLY`, are not supported.
+
+| Migration | What it adds |
+| --- | --- |
+| `0001_init.sql` | the data model: `repositories`, `runs`, `samples`, `comparisons`, `findings` |
+| `0002_jobs.sql` | the job queue, `jobs` |
+| `0003_users.sql` | `users`, `sessions` and `repository_access` |
+| `0004_github.sql` | the statuses `waiting` and `cancelled`, and `github_checks` |
+| `0005_run_events.sql` | the trigger that announces each new run and each change of status on the channel `run_events` |
+| `0006_commit_dates.sql` | `runs.committed_at` |
+
+### Events of the runs
+
+Migration 0005 adds a trigger on `runs`: after an insert, and after an update that changes the status, it sends `pg_notify('run_events', ...)` with `{"run_id": 12, "repository_id": 3, "status": "running"}`. PostgreSQL delivers a notification when its transaction commits, and never if it rolls back, so a listener only hears about what really happened. The worker sends its progress on the same channel with `SendRunEvent` (`{"run_id": 12, "phase": "measuring", "round": 3, "rounds": 10}`). `store.ParseRunEvent` reads both, and `Store.Listen` holds a connection in `LISTEN` for the API ([dashboard.md](dashboard.md#live-progress)).
 
 ## Queries
 
