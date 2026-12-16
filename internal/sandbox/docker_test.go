@@ -13,9 +13,12 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+
+	"github.com/malo-42/benchwatch/internal/sandbox/sandboxtest"
 )
 
-// newDocker returns a Docker for spec whose image is ready. The test is
+// newDocker returns a Docker for spec whose image is ready, and makes the
+// test the only one that runs containers until it ends. The test is
 // skipped with -short, or when Docker cannot be reached.
 func newDocker(t *testing.T, spec Spec) *Docker {
 	t.Helper()
@@ -29,6 +32,7 @@ func newDocker(t *testing.T, spec Spec) *Docker {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sandboxtest.Lock(t)
 	t.Cleanup(func() {
 		if err := d.Close(); err != nil {
 			t.Error(err)

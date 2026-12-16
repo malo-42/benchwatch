@@ -19,6 +19,7 @@ import (
 	"github.com/malo-42/benchwatch/internal/bench"
 	"github.com/malo-42/benchwatch/internal/queue"
 	"github.com/malo-42/benchwatch/internal/sandbox"
+	"github.com/malo-42/benchwatch/internal/sandbox/sandboxtest"
 	"github.com/malo-42/benchwatch/internal/store"
 	"github.com/malo-42/benchwatch/internal/store/storetest"
 )
@@ -93,6 +94,8 @@ func TestDockerWorker(t *testing.T) {
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Its start removes every container of the sandbox.
+	sandboxtest.Lock(t)
 	dbURL := storetest.URL(t)
 	ctx := t.Context()
 	s, err := store.Open(ctx, dbURL)
@@ -190,8 +193,9 @@ func TestDockerWorker(t *testing.T) {
 		"go_goroutines ",
 	}
 	var missing []string
+	var metrics string
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		metrics := httpGet(t, "http://"+m[1]+"/metrics")
+		metrics = httpGet(t, "http://"+m[1]+"/metrics")
 		missing = slices.DeleteFunc(slices.Clone(wants), func(want string) bool { return strings.Contains(metrics, want) })
 		if len(missing) == 0 {
 			break
@@ -199,6 +203,14 @@ func TestDockerWorker(t *testing.T) {
 	}
 	for _, want := range missing {
 		t.Errorf("no %q in the metrics of the worker", want)
+	}
+	if len(missing) > 0 {
+		for line := range strings.Lines(metrics) {
+			if strings.HasPrefix(line, "benchwatch_jobs") {
+				t.Log(strings.TrimSpace(line))
+			}
+		}
+		t.Logf("worker log:\n%s", stderr.String())
 	}
 
 	stop()

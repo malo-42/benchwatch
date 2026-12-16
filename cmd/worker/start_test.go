@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/malo-42/benchwatch/internal/sandbox"
+	"github.com/malo-42/benchwatch/internal/sandbox/sandboxtest"
 )
 
 func TestGiveTo(t *testing.T) {
@@ -55,9 +56,17 @@ func TestCheckMounts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Docker test skipped with -short")
 	}
-	if _, err := sandbox.New(t.Context(), sandbox.Spec{}); errors.Is(err, sandbox.ErrUnavailable) {
+	d, err := sandbox.New(t.Context(), sandbox.Spec{})
+	if errors.Is(err, sandbox.ErrUnavailable) {
 		t.Skipf("Docker test skipped: %v", err)
 	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sandboxtest.Lock(t)
 	spec := sandbox.Spec{Image: sandbox.DefaultImage, User: sandboxUser()}
 	work, cache := t.TempDir(), t.TempDir()
 	if err := giveTo(cache, spec.User); err != nil {
