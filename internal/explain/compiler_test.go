@@ -173,3 +173,34 @@ func TestParseCost(t *testing.T) {
 		}
 	}
 }
+
+// TestCompilerLogPaths covers unusual locations: a log directory with a
+// space, and a module reached through a symbolic link.
+func TestCompilerLogPaths(t *testing.T) {
+	needGo(t)
+	tmp := t.TempDir()
+	mod := filepath.Join(tmp, "real")
+	if err := os.CopyFS(mod, os.DirFS(fixture)); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(tmp, "link")
+	if err := os.Symlink(mod, link); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(tmp, "with space", "log")
+	if err := CompilerLog(t.Context(), link, ".", out); err != nil {
+		t.Fatal(err)
+	}
+	decisions, err := ReadDecisions(out, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decisions) == 0 {
+		t.Fatal("no decision read through the symbolic link")
+	}
+	for _, d := range decisions {
+		if d.File != "esc.go" {
+			t.Errorf("File = %q, want esc.go", d.File)
+		}
+	}
+}

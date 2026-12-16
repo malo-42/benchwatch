@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,13 +58,18 @@ type Decision struct {
 //
 // (os.DevNull for /dev/null). pkg is a path or a pattern like "./...".
 // outDir must never have been used before: otherwise the go build cache may
-// write nothing. A compilation error gives a *CmdError.
+// write nothing. go splits -gcflags on spaces, so a path with spaces is
+// given as a file:// URI. A compilation error gives a *CmdError.
 func CompilerLog(ctx context.Context, moduleDir, pkg, outDir string) error {
 	abs, err := filepath.Abs(outDir)
 	if err != nil {
 		return fmt.Errorf("explain: log directory: %w", err)
 	}
-	_, err = bench.Exec(ctx, moduleDir, nil, "go", "build", "-o", os.DevNull, "-gcflags=-json=0,"+abs, pkg)
+	dest := abs
+	if strings.ContainsAny(abs, " \t\n") {
+		dest = (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
+	}
+	_, err = bench.Exec(ctx, moduleDir, nil, "go", "build", "-o", os.DevNull, "-gcflags=-json=0,"+dest, pkg)
 	return err
 }
 

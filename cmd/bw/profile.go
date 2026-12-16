@@ -118,7 +118,7 @@ func profileDiff(ctx context.Context, baseSpec, headSpec, pkg, name, benchtime s
 			}
 			shares[i], err = explain.LoadProfile(out, t.sampleType)
 			if errors.Is(err, explain.ErrEmptyProfile) {
-				return nil, fmt.Errorf("%s profile of %s (%s): %w (try a longer -benchtime)", t.sampleType, name, side.name, err)
+				return nil, fmt.Errorf("%s profile of %s (%s): %w (check that -bench names a benchmark of -pkg, or try a longer -benchtime)", t.sampleType, name, side.name, err)
 			}
 			if err != nil {
 				return nil, fmt.Errorf("%s profile of %s (%s): %w", t.sampleType, name, side.name, err)
