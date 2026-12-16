@@ -24,7 +24,6 @@ GO_DOWNLOAD_URL=${GO_DOWNLOAD_URL:-https://go.dev/dl}
 DOCKER_REPO_FILE=https://download.docker.com/linux/fedora/docker-ce.repo
 INSTALL_DOCKER=${INSTALL_DOCKER:-1}
 INSTALL_NODE=${INSTALL_NODE:-1}
-NODE_MIN_VERSION=22.12.0 # Vite 8 and Vitest 5
 DRY_RUN=${DRY_RUN:-0}
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -248,27 +247,24 @@ fi
 
 # Only the dashboard (web/) needs Node.js: make web and make web-check.
 # Its build is committed, so that building the Go binaries does not.
-say "Node.js $NODE_MIN_VERSION or newer"
-node_version() {
-	if command -v node >/dev/null; then
-		node --version 2>/dev/null | sed 's/^v//' || true
-	fi
-}
+# scripts/check-node.sh says whether the node and npm of the PATH can build
+# it: those of Linux, not those of Windows that WSL adds to the PATH, and
+# recent enough.
+say "Node.js and npm, for the dashboard"
 if [ "$INSTALL_NODE" = 0 ]; then
 	ok "skipped (INSTALL_NODE=0)"
+elif bash "$root/scripts/check-node.sh" 2>/dev/null; then
+	ok "Node.js $(node --version | sed 's/^v//') and npm $(npm --version 2>/dev/null) are installed"
 else
-	have=$(node_version)
-	if [ -n "$have" ] && version_ge "$have" "$NODE_MIN_VERSION" && command -v npm >/dev/null; then
-		ok "Node.js $have and npm $(npm --version 2>/dev/null) are installed"
-	else
-		need_dnf "Node.js"
-		ok "installing Node.js and npm${have:+ (Node.js $have is too old)}"
-		run "${sudo[@]}" dnf install -y nodejs
-		have=$(node_version)
-		if [ "$DRY_RUN" != 1 ] && { [ -z "$have" ] || ! version_ge "$have" "$NODE_MIN_VERSION" || ! command -v npm >/dev/null; }; then
-			warn "Node.js ${have:-is missing}${have:+ is too old}, or npm is missing: install the stream 24, with sudo dnf install nodejs24 nodejs24-npm"
-			notes+=("Install Node.js $NODE_MIN_VERSION or newer with npm (sudo dnf install nodejs24 nodejs24-npm), for make web and make web-check.")
-		fi
+	bash "$root/scripts/check-node.sh" 2>&1 | sed 's/^check-node: //; s/^/    /' || true
+	need_dnf "Node.js"
+	ok "installing the Node.js and npm of Fedora"
+	run "${sudo[@]}" dnf install -y nodejs npm
+	hash -r
+	if [ "$DRY_RUN" != 1 ] && ! problem=$(bash "$root/scripts/check-node.sh" 2>&1); then
+		warn "Node.js still cannot build the dashboard:"
+		printf '%s\n' "$problem" | sed 's/^check-node: //; s/^/      /' >&2
+		notes+=("Fix Node.js for make web and make web-check, as said above, then run make install again.")
 	fi
 fi
 

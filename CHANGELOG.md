@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `make install` reads the SHA-256 of the Go archive from the JSON list of the Go releases (`go.dev/dl/?mode=json&include=all`). It asked go.dev for a `.sha256` file that it does not serve, so the check failed and Go was not installed.
+- Under WSL, `make web`, `make web-check` and `make web-dev` stop at once and say how to fix it when the `node` or `npm` found in the `PATH` is the one of Windows: its `npm` ran the scripts in CMD.EXE, which cannot read the files of WSL. `make install` installs the Node.js of Fedora in that case, and `make web` installs the dependencies again when another `npm` installed them (`scripts/check-node.sh`).
 
 ## [1.0.0] - 2026-12-16
 
