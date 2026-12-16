@@ -1,4 +1,4 @@
-// Api serves the REST API, Github webhooks and the benchwatch frontend.
+// Api serves the REST API, GitHub webhooks and the benchwatch frontend.
 package main
 
 import (
