@@ -1,0 +1,33 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: migrations
+    queries: internal/store/queries
+    gen:
+      go:
+        package: store
+        out: internal/store
+        sql_package: pgx/v5
+        emit_json_tags: true
+        json_tags_case_style: snake
+        emit_pointers_for_null_types: true
+        emit_empty_slices: true
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              import: time
+              type: Time
+              pointer: true
+          - column: repositories.settings
+            go_type:
+              type: Settings
+overrides:
+  go:
+    rename:
+      commit_sha: CommitSHA
+      base_sha: BaseSHA
+      github_id: GitHubID
+      pr_number: PRNumber

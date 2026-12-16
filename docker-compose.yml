@@ -1,0 +1,23 @@
+# Local services for development. Start PostgreSQL with: make db
+name: benchwatch
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: benchwatch
+      POSTGRES_PASSWORD: benchwatch
+      POSTGRES_DB: benchwatch
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # PostgreSQL 18 keeps its data under /var/lib/postgresql/18/docker.
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U benchwatch -d benchwatch"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  db:
