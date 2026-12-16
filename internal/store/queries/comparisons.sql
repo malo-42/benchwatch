@@ -1,0 +1,26 @@
+-- name: CreateComparison :one
+INSERT INTO comparisons (head_run_id, base_run_id, package, benchmark, unit,
+                         base_median, head_median, delta_pct, p_value, verdict)
+VALUES (@head_run_id, @base_run_id, @package, @benchmark, @unit,
+        @base_median, @head_median, sqlc.narg(delta_pct), sqlc.narg(p_value), @verdict)
+RETURNING *;
+
+-- name: GetComparison :one
+SELECT * FROM comparisons WHERE id = @id;
+
+-- name: ListComparisons :many
+-- ListComparisons returns the verdicts of a head run, regressions first.
+SELECT * FROM comparisons
+WHERE head_run_id = @head_run_id
+ORDER BY verdict <> 'regression', package, benchmark, unit;
+
+-- name: InsertFindings :copyfrom
+INSERT INTO findings (comparison_id, kind, file, line, function, detail, score)
+VALUES (@comparison_id, @kind, @file, @line, @function, @detail, @score);
+
+-- name: ListFindings :many
+-- ListFindings returns the probable causes of a comparison, the most
+-- likely first.
+SELECT * FROM findings
+WHERE comparison_id = @comparison_id
+ORDER BY score DESC, id;
