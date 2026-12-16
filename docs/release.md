@@ -45,6 +45,17 @@ benchwatch follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). A
 
 There is no build of `bw` for Windows: it stops the benchmarks with their process group, which Windows lacks. Under Windows, WSL runs the Linux archive.
 
+### When a job fails
+
+A job can fail for a reason outside the repository: GitHub Actions or a registry may be down, or refuse a pull (`unauthorized: incorrect username or password` from `registry-1.docker.io`, while the workflow never signs in to Docker Hub). Re-run the run of the tag: in **Actions**, open it, then **Re-run jobs**, **Re-run all jobs**, or with the GitHub CLI:
+
+```sh
+gh run list --workflow release.yml --limit 3
+gh run rerun <run id>
+```
+
+The jobs run again with the workflow and the code of the tag. Re-running every job is safe: pushing the same images again changes nothing, and the release is only created once both images are pushed. When the fix needs a commit, do not move the tag: release a patch version, such as `v1.1.1`, with the steps above.
+
 At the first release, GitHub creates the two packages of the images. If they are private, anyone who pulls them must sign in: make them public under **Package settings**, **Change visibility**.
 
 ## Checking a release locally
