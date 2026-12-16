@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `internal/sandbox`: runs a command in a disposable Docker container (`Docker.Exec`, with the signature of `bench.Exec`): no network unless asked, read-only root filesystem, no Linux capabilities, `no-new-privileges`, memory without swap, bounded processes, optional fixed CPUs, and the current user. The container is always removed, even on cancellation, and `Prune` removes the ones a killed process left behind.
+- `sandbox.CPUCount` and `sandbox.GoEnv`, the CPU count of a `--cpuset-cpus` list and the Go environment of the online and offline phases.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
