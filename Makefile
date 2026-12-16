@@ -1,7 +1,9 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean db down fmt images install lint sqlc test test-all test-db tidy up vet web web-check web-dev help
+.PHONY: build check clean db dist down fmt images install lint sqlc test test-all test-db tidy up vet web web-check web-dev help
 
+# The version of make dist: the tag of the current commit by default.
+VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null)
 TEST_DATABASE_URL ?= postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable
 # Packages whose tests need PostgreSQL.
 DB_PACKAGES = ./internal/store/... ./internal/queue/... ./internal/httpapi/... ./cmd/worker/... ./cmd/api/...
@@ -11,11 +13,14 @@ build: ## Build binaries into bin/
 
 check: vet lint test ## Run vet, lint and test
 
-clean: ## Remove bin/
-	rm -rf bin/
+clean: ## Remove bin/ and dist/
+	rm -rf bin/ dist/
 
 db: ## Start PostgreSQL in Docker and wait until it is ready
 	docker compose up -d --wait db
+
+dist: ## Build the archives of bw and the notes of a release into dist/ (VERSION=v1.2.3)
+	bash scripts/dist.sh '$(VERSION)'
 
 down: ## Stop the services of docker compose; the data stays
 	docker compose down
