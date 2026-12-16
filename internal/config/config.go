@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +22,10 @@ type Common struct {
 	DatabaseURL string     // DATABASE_URL, required: postgres://user:password@host:5432/name
 	LogLevel    slog.Level // BENCHWATCH_LOG_LEVEL: debug, info, warn or error; default info
 	LogFormat   string     // BENCHWATCH_LOG_FORMAT: text or json; default text
+	// BENCHWATCH_ADMIN_ADDR: the address of the admin server (metrics,
+	// profiles, health checks), host:port, or off; default localhost:6060
+	// for the API, localhost:6061 for the worker. Empty when off.
+	AdminAddr string
 }
 
 // Logger returns a structured logger that writes to w with the level and
@@ -81,6 +86,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		Grace:    r.duration("BENCHWATCH_SHUTDOWN_GRACE", 30*time.Second),
 		GitHub:   r.github(false),
 	}
+	w.AdminAddr = r.adminAddr("localhost:6061")
 	w.PublicURL = r.publicURL("")
 	if !strings.Contains(w.GitURL, "{owner}") || !strings.Contains(w.GitURL, "{name}") {
 		r.bad("BENCHWATCH_GIT_URL", "must contain {owner} and {name}, not %q", w.GitURL)
@@ -120,6 +126,25 @@ func (r *reader) common() Common {
 		}
 	}
 	return c
+}
+
+// adminAddr reads BENCHWATCH_ADMIN_ADDR: host:port, or off, which gives
+// "".
+func (r *reader) adminAddr(def string) string {
+	v := r.str("BENCHWATCH_ADMIN_ADDR", def)
+	if v == "off" {
+		return ""
+	}
+	if _, port, err := net.SplitHostPort(v); err != nil || !validPort(port) {
+		r.bad("BENCHWATCH_ADMIN_ADDR", "must be host:port, like localhost:6060, or off, not %q", v)
+	}
+	return v
+}
+
+// validPort reports whether port is a port number, 0 to 65535.
+func validPort(port string) bool {
+	_, err := strconv.ParseUint(port, 10, 16)
+	return err == nil
 }
 
 func (r *reader) str(name, def string) string {

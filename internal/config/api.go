@@ -35,6 +35,11 @@ func LoadAPI(getenv func(string) string) (API, error) {
 		Grace:      r.duration("BENCHWATCH_SHUTDOWN_GRACE", 30*time.Second),
 		GitHub:     r.github(true),
 	}
+	a.AdminAddr = r.adminAddr("localhost:6060")
+	// Port 0 is a free port, a different one for each server.
+	if a.AdminAddr != "" && a.AdminAddr == a.Addr && !strings.HasSuffix(a.Addr, ":0") {
+		r.bad("BENCHWATCH_ADMIN_ADDR", "must differ from BENCHWATCH_ADDR, %q", a.Addr)
+	}
 	if a.SessionTTL < time.Hour || a.SessionTTL > 365*24*time.Hour {
 		r.bad("BENCHWATCH_SESSION_TTL", "must be between 1h and 8760h, not %v", a.SessionTTL)
 	}

@@ -18,7 +18,8 @@ func TestLoadWorkerDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if w.Workers != 1 || w.Image != "golang:1.27.4" || w.MemoryMB != 2048 || w.Pids != 512 ||
-		w.Timeout != 30*time.Minute || w.Grace != 30*time.Second || w.LogLevel != slog.LevelInfo || w.LogFormat != "text" || w.PublicURL != "" {
+		w.Timeout != 30*time.Minute || w.Grace != 30*time.Second || w.LogLevel != slog.LevelInfo || w.LogFormat != "text" || w.PublicURL != "" ||
+		w.AdminAddr != "localhost:6061" {
 		t.Errorf("defaults = %+v", w)
 	}
 	if got := w.RepoURL("malo-42", "benchwatch"); got != "https://github.com/malo-42/benchwatch.git" {
@@ -67,7 +68,8 @@ func TestLoadAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a.Addr != ":8080" || a.PublicURL != "http://localhost:8080" || a.SessionTTL != 720*time.Hour ||
-		a.RateLimit != 20 || a.RateBurst != 40 || a.TrustProxy || a.Grace != 30*time.Second || a.SecureCookies() {
+		a.RateLimit != 20 || a.RateBurst != 40 || a.TrustProxy || a.Grace != 30*time.Second || a.SecureCookies() ||
+		a.AdminAddr != "localhost:6060" {
 		t.Errorf("defaults = %+v", a)
 	}
 
@@ -75,12 +77,13 @@ func TestLoadAPI(t *testing.T) {
 		"DATABASE_URL": "postgres://db/bw", "BENCHWATCH_ADDR": "127.0.0.1:9000",
 		"BENCHWATCH_PUBLIC_URL": "https://bench.example.com/", "BENCHWATCH_SESSION_TTL": "24h",
 		"BENCHWATCH_RATE_LIMIT": "2.5", "BENCHWATCH_RATE_BURST": "5", "BENCHWATCH_TRUST_PROXY": "true",
+		"BENCHWATCH_ADMIN_ADDR": ":6060",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.Addr != "127.0.0.1:9000" || a.PublicURL != "https://bench.example.com" || a.SessionTTL != 24*time.Hour ||
-		a.RateLimit != 2.5 || a.RateBurst != 5 || !a.TrustProxy || !a.SecureCookies() {
+		a.RateLimit != 2.5 || a.RateBurst != 5 || !a.TrustProxy || !a.SecureCookies() || a.AdminAddr != ":6060" {
 		t.Errorf("values = %+v", a)
 	}
 }
@@ -103,5 +106,37 @@ func TestLoadAPIInvalid(t *testing.T) {
 		if _, err := LoadAPI(env(map[string]string{"DATABASE_URL": "x", "BENCHWATCH_PUBLIC_URL": u})); err == nil {
 			t.Errorf("BENCHWATCH_PUBLIC_URL=%q accepted", u)
 		}
+	}
+}
+
+func TestAdminAddr(t *testing.T) {
+	for _, tt := range []struct {
+		value, want string
+		ok          bool
+	}{
+		{"off", "", true},
+		{":6060", ":6060", true},
+		{"0.0.0.0:9100", "0.0.0.0:9100", true},
+		{"[::1]:6060", "[::1]:6060", true},
+		{"127.0.0.1:0", "127.0.0.1:0", true},
+		{"6060", "", false},
+		{"localhost:http", "", false},
+		{"localhost:70000", "", false},
+		{":8080", "", false}, // the address of the API itself
+	} {
+		a, err := LoadAPI(env(map[string]string{"DATABASE_URL": "x", "BENCHWATCH_ADMIN_ADDR": tt.value}))
+		switch {
+		case tt.ok && (err != nil || a.AdminAddr != tt.want):
+			t.Errorf("BENCHWATCH_ADMIN_ADDR=%q: %q, %v; want %q", tt.value, a.AdminAddr, err, tt.want)
+		case !tt.ok && (!errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "BENCHWATCH_ADMIN_ADDR")):
+			t.Errorf("BENCHWATCH_ADMIN_ADDR=%q: err = %v, want it refused", tt.value, err)
+		}
+	}
+	if _, err := LoadAPI(env(map[string]string{"DATABASE_URL": "x", "BENCHWATCH_ADDR": "127.0.0.1:0", "BENCHWATCH_ADMIN_ADDR": "127.0.0.1:0"})); err != nil {
+		t.Errorf("two free ports refused: %v", err)
+	}
+	w, err := LoadWorker(env(map[string]string{"DATABASE_URL": "x", "BENCHWATCH_ADMIN_ADDR": "off"}))
+	if err != nil || w.AdminAddr != "" {
+		t.Errorf("worker with the admin server off: %q, %v", w.AdminAddr, err)
 	}
 }
