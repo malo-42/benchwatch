@@ -184,19 +184,22 @@ More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks
 On Fedora, natively or under WSL 2, two commands set up everything and check it:
 
 ```sh
-make install    # Go, golangci-lint, sqlc and Docker, only what is missing
-make test-all   # starts PostgreSQL, then go vet, golangci-lint and every test
+make install    # Go, golangci-lint, sqlc, Node.js and Docker, only what is missing
+make test-all   # starts PostgreSQL, then go vet, golangci-lint, the dashboard checks and every test
 ```
 
-`make install` runs [scripts/install.sh](scripts/install.sh). It asks for your password through `sudo` when it installs a package, can be run again at any time, and ends with what is left to do, if anything: open a new terminal for the `PATH`, log in again for the `docker` group, or restart WSL once so that systemd starts Docker (`wsl --shutdown` in PowerShell). `DRY_RUN=1 make install` shows what it would do without changing anything, and `INSTALL_DOCKER=0` leaves Docker alone. On a machine without `make`, run `sudo dnf install -y make` first, or run `bash scripts/install.sh` directly. On another system, install by hand Go (see `go.mod`), Git, `make`, gcc, [golangci-lint](https://golangci-lint.run/) v2.16, [sqlc](https://sqlc.dev) v1.31 and Docker with the Compose plugin.
+`make install` runs [scripts/install.sh](scripts/install.sh). It asks for your password through `sudo` when it installs a package, can be run again at any time, and ends with what is left to do, if anything: open a new terminal for the `PATH`, log in again for the `docker` group, or restart WSL once so that systemd starts Docker (`wsl --shutdown` in PowerShell). `DRY_RUN=1 make install` shows what it would do without changing anything, `INSTALL_DOCKER=0` leaves Docker alone and `INSTALL_NODE=0` leaves Node.js alone. On a machine without `make`, run `sudo dnf install -y make` first, or run `bash scripts/install.sh` directly. On another system, install by hand Go (see `go.mod`), Git, `make`, gcc, [golangci-lint](https://golangci-lint.run/) v2.16, [sqlc](https://sqlc.dev) v1.31, Node.js 22.12 or newer with npm, and Docker with the Compose plugin. Node.js only builds and checks the dashboard: its build is committed in `web/dist`, so `go build` and `go install` need Go alone.
 
 | Target | What it does |
 | --- | --- |
 | `make check` | `go vet`, `golangci-lint` and `go test -race`, without PostgreSQL: the database tests are skipped |
-| `make test-all` | `make db`, then `go vet`, `golangci-lint` and `go test -race -count=1` on every package, database and Docker tests included (about 2 minutes) |
+| `make test-all` | `make db`, then `go vet`, `golangci-lint`, `make web-check` and `go test -race -count=1` on every package, database and Docker tests included (about 3 minutes) |
 | `make db` | starts PostgreSQL 18 with Docker Compose on `localhost:5432` |
 | `make test-db` | only the tests that need PostgreSQL (`internal/store`, `internal/queue`, `internal/httpapi`, `cmd/worker`, `cmd/api`) |
 | `make sqlc` | regenerates the query code after a change in `internal/store/queries` ([docs/database.md](docs/database.md)) |
+| `make web` | builds the dashboard into `web/dist`, after regenerating its API client from `openapi.json` |
+| `make web-check` | `make web`, then the type check and the tests of the dashboard; fails if `web/dist` or the client changed and are not committed |
+| `make web-dev` | serves the dashboard with live reload on `localhost:5173`, in front of the API on `localhost:8080` |
 | `make help` | lists every target |
 
 Tests that run `go`, `git` or Docker are skipped with `go test -short`. The Docker tests run when a daemon is reachable and are skipped otherwise; the first run pulls `golang:1.27.4`, which takes a while.

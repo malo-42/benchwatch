@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh sets up everything needed to build and test benchwatch on
 # Fedora, natively or under WSL 2: the system packages, Go, golangci-lint,
-# sqlc and Docker Engine. It only installs what is missing or outdated, so it
+# sqlc, Node.js (for the dashboard) and Docker Engine. It only installs what is missing or outdated, so it
 # can be run again at any time. It calls sudo itself when it needs to.
 #
 # Usage: make install    (or: bash scripts/install.sh)
@@ -9,6 +9,7 @@
 # Environment:
 #   DRY_RUN=1          print the commands that would change the system, run none
 #   INSTALL_DOCKER=0   leave Docker alone
+#   INSTALL_NODE=0     leave Node.js alone (only the dashboard needs it)
 #   GO_VERSION         Go version (default: the go directive of go.mod)
 #   GOLANGCI_LINT_VERSION, SQLC_VERSION
 #                      pinned tool versions (defaults below)
@@ -20,6 +21,8 @@ SQLC_VERSION=${SQLC_VERSION:-1.31.1}
 GO_DOWNLOAD_URL=${GO_DOWNLOAD_URL:-https://go.dev/dl}
 DOCKER_REPO_FILE=https://download.docker.com/linux/fedora/docker-ce.repo
 INSTALL_DOCKER=${INSTALL_DOCKER:-1}
+INSTALL_NODE=${INSTALL_NODE:-1}
+NODE_MIN_VERSION=22.12.0 # Vite 8 and Vitest 5
 DRY_RUN=${DRY_RUN:-0}
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -226,6 +229,34 @@ else
 	(cd / && run env CGO_ENABLED=1 go install "github.com/sqlc-dev/sqlc/cmd/sqlc@v$SQLC_VERSION")
 fi
 
+# --- Node.js -------------------------------------------------------------------
+
+# Only the dashboard (web/) needs Node.js: make web and make web-check.
+# Its build is committed, so that building the Go binaries does not.
+say "Node.js $NODE_MIN_VERSION or newer"
+node_version() {
+	if command -v node >/dev/null; then
+		node --version 2>/dev/null | sed 's/^v//' || true
+	fi
+}
+if [ "$INSTALL_NODE" = 0 ]; then
+	ok "skipped (INSTALL_NODE=0)"
+else
+	have=$(node_version)
+	if [ -n "$have" ] && version_ge "$have" "$NODE_MIN_VERSION" && command -v npm >/dev/null; then
+		ok "Node.js $have and npm $(npm --version 2>/dev/null) are installed"
+	else
+		need_dnf "Node.js"
+		ok "installing Node.js and npm${have:+ (Node.js $have is too old)}"
+		run "${sudo[@]}" dnf install -y nodejs
+		have=$(node_version)
+		if [ "$DRY_RUN" != 1 ] && { [ -z "$have" ] || ! version_ge "$have" "$NODE_MIN_VERSION" || ! command -v npm >/dev/null; }; then
+			warn "Node.js ${have:-is missing}${have:+ is too old}, or npm is missing: install the stream 24, with sudo dnf install nodejs24 nodejs24-npm"
+			notes+=("Install Node.js $NODE_MIN_VERSION or newer with npm (sudo dnf install nodejs24 nodejs24-npm), for make web and make web-check.")
+		fi
+	fi
+fi
+
 # --- Docker --------------------------------------------------------------------
 
 say "Docker"
@@ -295,6 +326,9 @@ show go "$(cd / && GOTOOLCHAIN=local go env GOVERSION 2>/dev/null || echo missin
 lint=$("$go_bin_dir/golangci-lint" version 2>/dev/null | sed -n 's/.*has version \([^ ]*\).*/\1/p' || true)
 show golangci-lint "${lint:-missing}"
 show sqlc "$("$go_bin_dir/sqlc" version 2>/dev/null || echo missing)"
+if [ "$INSTALL_NODE" != 0 ]; then
+	show node "$(node --version 2>/dev/null || echo missing)"
+fi
 if [ "$INSTALL_DOCKER" != 0 ]; then
 	if docker_ready; then
 		show docker "$(docker version --format '{{.Server.Version}}' 2>/dev/null)"

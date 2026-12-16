@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean db fmt install lint sqlc test test-all test-db tidy vet help
+.PHONY: build check clean db fmt install lint sqlc test test-all test-db tidy vet web web-check web-dev help
 
 TEST_DATABASE_URL ?= postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable
 # Packages whose tests need PostgreSQL.
@@ -20,7 +20,7 @@ db: ## Start PostgreSQL in Docker and wait until it is ready
 fmt: ## Format code (gofmt, goimports)
 	golangci-lint fmt
 
-install: ## Install Go, golangci-lint, sqlc and Docker (Fedora, WSL included)
+install: ## Install Go, golangci-lint, sqlc, Node.js and Docker (Fedora, WSL included)
 	bash scripts/install.sh
 
 lint: ## Run golangci-lint
@@ -32,7 +32,7 @@ sqlc: ## Generate the Go code of the SQL queries
 test: ## Run tests with the race detector
 	go test -race ./...
 
-test-all: db vet lint ## Start PostgreSQL, then run vet, lint and every test
+test-all: db vet lint web-check ## Start PostgreSQL, then run vet, lint, the checks of the dashboard and every test
 	BENCHWATCH_TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -race -count=1 ./...
 
 test-db: ## Run the database tests against the PostgreSQL of make db
@@ -44,7 +44,24 @@ tidy: ## Tidy go.mod and go.sum
 vet: ## Run go vet
 	go vet ./...
 
+# The dependencies of the dashboard, installed again when the lock file changes.
+web/node_modules/.package-lock.json: web/package.json web/package-lock.json
+	cd web && npm ci
+
+web: web/node_modules/.package-lock.json ## Build the dashboard into web/dist, from the sources and openapi.json (Node.js)
+	cd web && npm run gen && npm run build
+
+web-check: web ## Check the types and tests of the dashboard, and that web/dist is committed up to date
+	cd web && npm run typecheck && npm test
+	@if [ -n "$$(git status --porcelain -- web/dist web/src/schema.d.ts)" ]; then \
+		git status --short -- web/dist web/src/schema.d.ts; \
+		echo 'web/dist or the API client of the dashboard changed: commit them'; exit 1; \
+	fi
+
+web-dev: web/node_modules/.package-lock.json ## Serve the dashboard with live reload on :5173, in front of the API on :8080
+	cd web && npm run dev
+
 help: ## Show this help
 	@echo 'Usage: make <target>'
 	@echo ''
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sort | awk -F ':.*## ' '{ printf "  %-10s%s\n", $$1, $$2 }'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sort | awk -F ':.*## ' '{ printf "  %-11s%s\n", $$1, $$2 }'
