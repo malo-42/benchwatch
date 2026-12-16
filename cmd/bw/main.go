@@ -2,38 +2,55 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 )
 
-func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: bw <command>")
-	_, _ = fmt.Fprintln(w, "")
-	_, _ = fmt.Fprintln(w, "Commands:")
-	_, _ = fmt.Fprintln(w, "  version   Show bw version")
-	_, _ = fmt.Fprintln(w, "  help      Show this help")
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
 }
 
-func main() {
-	if len(os.Args) < 2 {
-		printUsage(os.Stderr)
-		os.Exit(2)
+func printUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage: bw <command>
+
+Commands:
+  compare   Compare the performance of two versions of the code
+  version   Show the bw version
+  help      Show this help
+`)
+}
+
+// run picks the command from args[0] (args without the program name):
+// "compare", "version", or "help", "-h", "--help" which write the help on
+// stdout and return 0. Without arguments, it writes the help on stderr and
+// returns 2. With an unknown command, it writes on stderr
+// `bw: unknown command "x"`, an empty line, then the help, and returns 2.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printUsage(stderr)
+		return 2
 	}
-	switch os.Args[1] {
+	switch args[0] {
+	case "compare":
+		return runCompare(ctx, args[1:], stdout, stderr)
 	case "version":
 		info, ok := debug.ReadBuildInfo()
-		if !ok {
-			info = nil
-		}
-		_, _ = fmt.Println(versionLine(info))
+		_, _ = fmt.Fprintln(stdout, versionString(info, ok))
+		return 0
 	case "help", "-h", "--help":
-		printUsage(os.Stdout)
+		printUsage(stdout)
+		return 0
 	default:
-		_, _ = fmt.Fprintf(os.Stderr, "bw: unknown command %q\n", os.Args[1])
-		_, _ = fmt.Fprintln(os.Stderr)
-		printUsage(os.Stderr)
-		os.Exit(2)
+		_, _ = fmt.Fprintf(stderr, "bw: unknown command %q\n\n", args[0])
+		printUsage(stderr)
+		return 2
 	}
 }

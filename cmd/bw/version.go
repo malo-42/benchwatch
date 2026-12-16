@@ -5,27 +5,24 @@ import (
 	"runtime/debug"
 )
 
-func versionLine(info *debug.BuildInfo) string {
-	if info == nil {
-		return "bw (devel) (commit unknown, go unknown)"
+// versionString returns "bw <version> (commit <7 chars>, <go version>)",
+// with "commit unknown" if the vcs.revision setting is missing or shorter
+// than 7 characters, and ", modified" after the commit if the working tree
+// had uncommitted changes when bw was built. If ok is false:
+// "bw (unknown version)".
+func versionString(info *debug.BuildInfo, ok bool) string {
+	if !ok || info == nil {
+		return "bw (unknown version)"
 	}
-	version := info.Main.Version
-	if version == "" {
-		version = "(devel)"
-	}
-	sha := "unknown"
-	modified := false
+	commit := "commit unknown"
+	modified := ""
 	for _, s := range info.Settings {
-		if s.Key == "vcs.revision" {
-			sha = s.Value[:min(7, len(s.Value))]
-		}
-		if s.Key == "vcs.modified" && s.Value == "true" {
-			modified = true
+		switch {
+		case s.Key == "vcs.revision" && len(s.Value) >= 7:
+			commit = "commit " + s.Value[:7]
+		case s.Key == "vcs.modified" && s.Value == "true":
+			modified = ", modified"
 		}
 	}
-	var dirty string
-	if modified {
-		dirty = ", modified"
-	}
-	return fmt.Sprintf("bw %s (commit %s%s, %s)", version, sha, dirty, info.GoVersion)
+	return fmt.Sprintf("bw %s (%s%s, %s)", info.Main.Version, commit, modified, info.GoVersion)
 }
