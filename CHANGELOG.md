@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-16
+
+Fixes for the setup of a development machine and for the GitHub workflows, which could not publish 1.0.0. The code of `bw`, the API and the worker does not change.
+
 ### Fixed
 
 - `make install` reads the SHA-256 of the Go archive from the JSON list of the Go releases (`go.dev/dl/?mode=json&include=all`). It asked go.dev for a `.sha256` file that it does not serve, so the check failed and Go was not installed.
@@ -110,7 +114,8 @@ The first stable version. Besides `bw`, benchwatch is now a service: a GitHub Ap
 - `internal/bench`: parse `go test -bench` output into typed results, and group them into one series per benchmark.
 - `internal/stats`: median, exact confidence interval of the median, exact Mann-Whitney U test with ties, and `Compare`, formatted like `benchstat`.
 
-[Unreleased]: https://github.com/malo-42/benchwatch/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/malo-42/benchwatch/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/malo-42/benchwatch/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/malo-42/benchwatch/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/malo-42/benchwatch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/malo-42/benchwatch/releases/tag/v0.1.0
