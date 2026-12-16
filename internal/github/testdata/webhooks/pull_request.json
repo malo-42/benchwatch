@@ -1,0 +1,63 @@
+{
+  "action": "synchronize",
+  "number": 42,
+  "before": "1111111111111111111111111111111111111111",
+  "after": "2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f",
+  "pull_request": {
+    "url": "https://api.github.com/repos/acme/parser/pulls/42",
+    "id": 1867534621,
+    "number": 42,
+    "state": "open",
+    "title": "Faster key parsing",
+    "user": {"login": "octocat", "id": 583231, "type": "User", "site_admin": false},
+    "draft": false,
+    "labels": [{"id": 1, "name": "performance", "color": "fbca04", "default": false}],
+    "head": {
+      "label": "octocat:fast-keys",
+      "ref": "fast-keys",
+      "sha": "2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f",
+      "user": {"login": "octocat", "id": 583231},
+      "repo": {
+        "id": 99,
+        "name": "parser",
+        "full_name": "octocat/parser",
+        "private": false,
+        "owner": {"login": "octocat", "id": 583231},
+        "fork": true,
+        "created_at": "2026-01-02T03:04:05Z",
+        "default_branch": "main"
+      }
+    },
+    "base": {
+      "label": "acme:main",
+      "ref": "main",
+      "sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d",
+      "repo": {
+        "id": 7,
+        "name": "parser",
+        "full_name": "acme/parser",
+        "private": false,
+        "owner": {"login": "acme", "id": 1001, "type": "Organization"},
+        "default_branch": "main"
+      }
+    },
+    "author_association": "CONTRIBUTOR",
+    "merged": false,
+    "mergeable": null,
+    "merge_commit_sha": null
+  },
+  "repository": {
+    "id": 7,
+    "node_id": "R_kgDOAbc",
+    "name": "parser",
+    "full_name": "acme/parser",
+    "private": false,
+    "owner": {"login": "acme", "id": 1001, "type": "Organization"},
+    "default_branch": "main",
+    "created_at": "2025-06-01T10:00:00Z",
+    "pushed_at": "2026-12-16T09:00:00Z"
+  },
+  "organization": {"login": "acme", "id": 1001},
+  "sender": {"login": "octocat", "id": 583231, "type": "User"},
+  "installation": {"id": 5150, "node_id": "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9uNTE1MA=="}
+}
