@@ -1,2 +1,2 @@
-// Package github talks to the Github API and verifies webhooks.
+// Package github talks to the GitHub API and verifies webhooks.
 package github

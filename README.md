@@ -1,9 +1,35 @@
 # benchwatch
 
-Coninuous benchmarking for Go: catch performance regressions in every pull request and explain why a function got slower.
+Continuous benchmarking for Go: catch performance regressions in every pull request and explain why a function got slower.
 
-> In progress
+> **Status:** in progress. The building blocks of the `bw` CLI are being written; see [What works today](#what-works-today).
+
+## Why
+
+A performance regression almost never shows up in code review. A `string` conversion inside a loop, or a closure that makes a variable escape to the heap, is invisible when reading a diff. It is usually discovered weeks later, in production.
+
+benchwatch runs the benchmarks of both versions, decides with a real statistical test whether they differ, and points at the probable cause.
+
+## What works today
+
+| Package | What it does |
+| --- | --- |
+| `internal/bench` | Parses `go test -bench` output into typed results and groups them into series per benchmark. |
+| `internal/stats` | Summarizes a series by its median and an exact confidence interval, and compares two series with an exact Mann-Whitney U test. Results match `benchstat` digit for digit. |
+
+See [docs/statistics.md](docs/statistics.md) for how a regression is decided.
+
+## Development
+
+Requirements: Go (see `go.mod`), `make`, and [golangci-lint](https://golangci-lint.run/) v2.
+
+```sh
+make help    # list targets
+make check   # go vet, golangci-lint and go test -race
+```
+
+Architecture and design decisions live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/adr](docs/adr).
 
 ## License
 
-MIT, see[LICENSE](LICENSE)
+MIT, see [LICENSE](LICENSE).
