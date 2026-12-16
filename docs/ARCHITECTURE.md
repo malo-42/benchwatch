@@ -37,7 +37,7 @@ flowchart LR
 | `internal/explain` | Finds the probable cause of a regression. |
 | `internal/github` | Talks to the GitHub API and verifies webhooks. |
 | `internal/sandbox` | Runs untrusted code in a disposable container. |
-| `internal/store` | Provides access to the database. |
+| `internal/store` | Provides access to the database ([data model](database.md)). |
 | `internal/queue` | Manages the job queue in PostgreSQL. |
 | `internal/config` | Loads and validates the configuration. |
 | `internal/httpapi` | Serves the REST API, webhooks and real-time events. |
