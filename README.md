@@ -222,7 +222,7 @@ Exit codes: `0` no regression, `1` at least one regression (handy to fail a CI j
 
 ## GitHub Action
 
-`bw` also runs in the CI of any Go repository and publishes its report as a pull request comment, updated at each push. There is no server to host. Add this workflow as `.github/workflows/benchwatch.yml`:
+`bw` also runs in the CI of any Go repository and publishes its report as a pull request comment, updated at each push. There is no server to host. The action is on the GitHub Marketplace as [Go benchmark regression check (benchwatch)](https://github.com/marketplace/actions/go-benchmark-regression-check-benchwatch). Add this workflow as `.github/workflows/benchwatch.yml`:
 
 ```yaml
 name: benchwatch

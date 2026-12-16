@@ -2,6 +2,8 @@
 
 `action.yml`, at the root of the repository, makes benchwatch a [composite action](https://docs.github.com/en/actions/sharing-automations/creating-actions/creating-a-composite-action). It contains only calls to `bw`: all the work is done in Go, and tested.
 
+On the GitHub Marketplace, the action is [Go benchmark regression check (benchwatch)](https://github.com/marketplace/actions/go-benchmark-regression-check-benchwatch): the `name` of `action.yml` must be unique there, and `benchwatch` is the login of a GitHub organization. Workflows refer to it by its repository, `malo-42/benchwatch`, whatever its name.
+
 ## Usage
 
 ```yaml

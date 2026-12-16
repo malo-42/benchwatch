@@ -5,14 +5,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-16
+
+benchwatch joins the GitHub Marketplace, the tag `v1` follows the latest 1.x version, and the README is written for every user, from newcomers to Go benchmarks to experts. The code of `bw`, the API and the worker does not change.
+
 ### Added
 
+- The action is on the GitHub Marketplace. [docs/release.md](docs/release.md#the-github-marketplace) explains how to publish each release there.
 - The tag `v1` follows the latest 1.x version: `uses: malo-42/benchwatch@v1` in a workflow. The Release workflow moves it at each release (`scripts/move-major-tag.sh`).
 - `CONTRIBUTING.md`: how benchwatch is built, how to set up a machine and run the checks, and the conventions of a change.
 
 ### Changed
 
+- The GitHub Action is named `Go benchmark regression check (benchwatch)`, a name that the GitHub Marketplace accepts: `benchwatch` is the login of a GitHub organization, so the Marketplace refused it. Workflows still use `malo-42/benchwatch@v1`.
 - The README is written for the users of `bw`: a quick start for newcomers to Go benchmarks, the `PATH` of `go install` and how to read the report. What only contributors need moved to `CONTRIBUTING.md`.
+
+### Fixed
+
+- The links of the release notes to the files of the repository, like `docs/deploy.md`, pointed under the page of the release and gave a 404. `scripts/dist.sh` now links the files at the tag of the release.
 
 ## [1.0.1] - 2026-12-16
 
@@ -123,7 +133,8 @@ The first stable version. Besides `bw`, benchwatch is now a service: a GitHub Ap
 - `internal/bench`: parse `go test -bench` output into typed results, and group them into one series per benchmark.
 - `internal/stats`: median, exact confidence interval of the median, exact Mann-Whitney U test with ties, and `Compare`, formatted like `benchstat`.
 
-[Unreleased]: https://github.com/malo-42/benchwatch/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/malo-42/benchwatch/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/malo-42/benchwatch/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/malo-42/benchwatch/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/malo-42/benchwatch/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/malo-42/benchwatch/compare/v0.1.0...v0.2.0

@@ -1,4 +1,6 @@
-name: benchwatch
+# The name on the GitHub Marketplace, unique there: benchwatch is taken by
+# a GitHub organization. Workflows use malo-42/benchwatch@v1 whatever it is.
+name: Go benchmark regression check (benchwatch)
 description: Compare the Go benchmarks of a pull request with its base, explain the regressions and publish the report as a comment.
 branding:
   icon: activity
