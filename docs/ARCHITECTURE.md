@@ -82,6 +82,8 @@ sequenceDiagram
     W->>GH: 6. check (green or red) and single PR comment
 ```
 
+Steps 3 to 5 run today: the job queue, the worker pool and the measure job are described in [worker.md](worker.md).
+
 ## Security
 
 The measured code comes from strangers: a pull request can contain anything, including code that reads secrets or attacks the network.

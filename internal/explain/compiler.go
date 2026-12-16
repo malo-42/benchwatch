@@ -13,8 +13,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/malo-42/benchwatch/internal/bench"
 )
 
 // The four kinds of compiler decisions.
@@ -60,7 +58,14 @@ type Decision struct {
 // outDir must never have been used before: otherwise the go build cache may
 // write nothing. go splits -gcflags on spaces, so a path with spaces is
 // given as a file:// URI. A compilation error gives a *CmdError.
+//
+// CompilerLog is Runner{Exec: bench.Exec}.CompilerLog.
 func CompilerLog(ctx context.Context, moduleDir, pkg, outDir string) error {
+	return local.CompilerLog(ctx, moduleDir, pkg, outDir)
+}
+
+// CompilerLog is the function CompilerLog, with r.Exec running go build.
+func (r Runner) CompilerLog(ctx context.Context, moduleDir, pkg, outDir string) error {
 	abs, err := filepath.Abs(outDir)
 	if err != nil {
 		return fmt.Errorf("explain: log directory: %w", err)
@@ -69,7 +74,7 @@ func CompilerLog(ctx context.Context, moduleDir, pkg, outDir string) error {
 	if strings.ContainsAny(abs, " \t\n") {
 		dest = (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
 	}
-	_, err = bench.Exec(ctx, moduleDir, nil, "go", "build", "-o", os.DevNull, "-gcflags=-json=0,"+dest, pkg)
+	_, err = r.Exec(ctx, moduleDir, nil, "go", "build", "-o", os.DevNull, "-gcflags=-json=0,"+dest, pkg)
 	return err
 }
 

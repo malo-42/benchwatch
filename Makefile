@@ -1,8 +1,10 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean db fmt lint sqlc test test-db tidy vet help
+.PHONY: build check clean db fmt install lint sqlc test test-all test-db tidy vet help
 
 TEST_DATABASE_URL ?= postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable
+# Packages whose tests need PostgreSQL.
+DB_PACKAGES = ./internal/store/... ./internal/queue/... ./cmd/worker/...
 
 build: ## Build binaries into bin/
 	go build -o bin/ ./cmd/...
@@ -18,6 +20,9 @@ db: ## Start PostgreSQL in Docker and wait until it is ready
 fmt: ## Format code (gofmt, goimports)
 	golangci-lint fmt
 
+install: ## Install Go, golangci-lint, sqlc and Docker (Fedora, WSL included)
+	bash scripts/install.sh
+
 lint: ## Run golangci-lint
 	golangci-lint run
 
@@ -27,8 +32,11 @@ sqlc: ## Generate the Go code of the SQL queries
 test: ## Run tests with the race detector
 	go test -race ./...
 
+test-all: db vet lint ## Start PostgreSQL, then run vet, lint and every test
+	BENCHWATCH_TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -race -count=1 ./...
+
 test-db: ## Run the database tests against the PostgreSQL of make db
-	BENCHWATCH_TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -race -count=1 ./internal/store/...
+	BENCHWATCH_TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test -race -count=1 $(DB_PACKAGES)
 
 tidy: ## Tidy go.mod and go.sum
 	go mod tidy
@@ -39,4 +47,4 @@ vet: ## Run go vet
 help: ## Show this help
 	@echo 'Usage: make <target>'
 	@echo ''
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sort | awk -F ':.*## ' '{ printf "  %-8s%s\n", $$1, $$2 }'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sort | awk -F ':.*## ' '{ printf "  %-10s%s\n", $$1, $$2 }'

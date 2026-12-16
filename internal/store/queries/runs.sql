@@ -14,11 +14,11 @@ WHERE id = @id AND status = 'queued'
 RETURNING *;
 
 -- name: FinishRun :one
--- FinishRun ends a running run with the status done or failed. No row: the
--- run is not running.
+-- FinishRun ends a queued or running run with the status done or failed
+-- (a run may fail before it starts). No row: the run is already over.
 UPDATE runs
-SET status = @status, error = @error, finished_at = now()
-WHERE id = @id AND status = 'running' AND @status::text IN ('done', 'failed')
+SET status = @status, error = @error, started_at = coalesce(started_at, now()), finished_at = now()
+WHERE id = @id AND status IN ('queued', 'running') AND @status::text IN ('done', 'failed')
 RETURNING *;
 
 -- name: ListRuns :many
@@ -30,3 +30,18 @@ WHERE repository_id = @repository_id
        OR (created_at, id) < (sqlc.narg(before_created)::timestamptz, sqlc.narg(before_id)::bigint))
 ORDER BY created_at DESC, id DESC
 LIMIT @max_rows;
+
+-- name: ResetRun :one
+-- ResetRun puts a running run back in the queue, for a new attempt. No row:
+-- the run is not running.
+UPDATE runs
+SET status = 'queued', started_at = NULL, go_version = '', error = ''
+WHERE id = @id AND status = 'running'
+RETURNING *;
+
+-- name: RecordRun :one
+-- RecordRun stores a run measured as part of another one, like the base of
+-- a pull request measured alternately with its head: it is done at once.
+INSERT INTO runs (repository_id, commit_sha, status, go_version, started_at, finished_at)
+VALUES (@repository_id, @commit_sha, 'done', @go_version, @started_at, now())
+RETURNING *;

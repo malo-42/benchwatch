@@ -49,12 +49,7 @@ type report struct {
 }
 
 // explanation holds the probable causes of one regression row.
-type explanation struct {
-	Package  string            `json:"package"`
-	Name     string            `json:"name"`
-	Unit     string            `json:"unit"`
-	Findings []explain.Finding `json:"findings"`
-}
+type explanation = explain.Explanation
 
 var errNoCommon = errors.New("no common benchmark between the two versions")
 
@@ -235,7 +230,7 @@ func compare(ctx context.Context, cfg compareConfig, stderr io.Writer) (rep repo
 		return rep, errNoCommon
 	}
 	for i, r := range rows {
-		if g.modified(r.Package, benchFunc(r.Name)) {
+		if g.modified(r.Package, bench.BenchFunc(r.Name)) {
 			rows[i].Verdict = bench.VerdictModified
 			rows[i].Note = bench.NoteModified
 		}
@@ -249,23 +244,6 @@ func compare(ctx context.Context, cfg compareConfig, stderr io.Writer) (rep repo
 		}
 	}
 	return rep, nil
-}
-
-// benchFunc returns the name of the benchmark function of a row, without
-// "Benchmark": "Encode/format=json-48" gives "Encode", "ParseKV-4" gives
-// "ParseKV".
-func benchFunc(fullName string) string {
-	if top, _, ok := strings.Cut(fullName, "/"); ok {
-		return top
-	}
-	if i := strings.LastIndexByte(fullName, '-'); i > 0 && isDigits(fullName[i+1:]) {
-		return fullName[:i]
-	}
-	return fullName
-}
-
-func isDigits(s string) bool {
-	return s != "" && strings.Trim(s, "0123456789") == ""
 }
 
 // verdictOrder is the display order of the verdicts in the table.

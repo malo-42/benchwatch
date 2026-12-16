@@ -99,21 +99,29 @@ func InTx[T any](ctx context.Context, s *Store, fn func(q *Queries) (T, error)) 
 // SaveComparison.
 func (s *Store) SaveComparison(ctx context.Context, c CreateComparisonParams, findings []InsertFindingsParams) (Comparison, error) {
 	return InTx(ctx, s, func(q *Queries) (Comparison, error) {
-		saved, err := q.CreateComparison(ctx, c)
-		if err != nil {
-			return Comparison{}, fmt.Errorf("store: create comparison: %w", err)
-		}
-		if len(findings) == 0 {
-			return saved, nil
-		}
-		rows := make([]InsertFindingsParams, len(findings))
-		for i, f := range findings {
-			f.ComparisonID = saved.ID
-			rows[i] = f
-		}
-		if _, err := q.InsertFindings(ctx, rows); err != nil {
-			return Comparison{}, fmt.Errorf("store: insert findings: %w", err)
-		}
-		return saved, nil
+		return q.SaveComparison(ctx, c, findings)
 	})
+}
+
+// SaveComparison stores a comparison and its findings, and returns the
+// comparison. It is atomic only if q runs in a transaction (see
+// Store.SaveComparison). The ComparisonID of the findings is set by
+// SaveComparison.
+func (q *Queries) SaveComparison(ctx context.Context, c CreateComparisonParams, findings []InsertFindingsParams) (Comparison, error) {
+	saved, err := q.CreateComparison(ctx, c)
+	if err != nil {
+		return Comparison{}, fmt.Errorf("store: create comparison: %w", err)
+	}
+	if len(findings) == 0 {
+		return saved, nil
+	}
+	rows := make([]InsertFindingsParams, len(findings))
+	for i, f := range findings {
+		f.ComparisonID = saved.ID
+		rows[i] = f
+	}
+	if _, err := q.InsertFindings(ctx, rows); err != nil {
+		return Comparison{}, fmt.Errorf("store: insert findings: %w", err)
+	}
+	return saved, nil
 }

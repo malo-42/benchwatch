@@ -105,13 +105,20 @@ func command(ctx context.Context, dir string, env []string, name string, args ..
 // test files, it returns ErrNoTests wrapped with the import path:
 // "bench: no test files: example.com/x/y".
 // A failing command gives a *CmdError.
+//
+// Compile is Runner{Exec: Exec}.Compile.
 func Compile(ctx context.Context, moduleDir, pkg, out string) (Binary, error) {
+	return local.Compile(ctx, moduleDir, pkg, out)
+}
+
+// Compile is the function Compile, with r.Exec running the commands.
+func (r Runner) Compile(ctx context.Context, moduleDir, pkg, out string) (Binary, error) {
 	out, err := filepath.Abs(out)
 	if err != nil {
 		return Binary{}, fmt.Errorf("bench: output path: %w", err)
 	}
 	const format = "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}"
-	listed, err := command(ctx, moduleDir, nil, "go", "list", "-f", format, pkg)
+	listed, err := r.Exec(ctx, moduleDir, nil, "go", "list", "-f", format, pkg)
 	if err != nil {
 		return Binary{}, err
 	}
@@ -123,7 +130,7 @@ func Compile(ctx context.Context, moduleDir, pkg, out string) (Binary, error) {
 	if fields[2] == "0" && fields[3] == "0" {
 		return Binary{}, fmt.Errorf("%w: %s", ErrNoTests, importPath)
 	}
-	if _, err := command(ctx, moduleDir, nil, "go", "test", "-c", "-o", out, pkg); err != nil {
+	if _, err := r.Exec(ctx, moduleDir, nil, "go", "test", "-c", "-o", out, pkg); err != nil {
 		return Binary{}, err
 	}
 	return Binary{Path: out, Package: importPath, Dir: dir}, nil
@@ -140,7 +147,14 @@ func Compile(ctx context.Context, moduleDir, pkg, out string) (Binary, error) {
 // the environment. The whole run is limited to Timeout, on top of any
 // deadline of ctx. On failure or timeout, Run returns a *CmdError; an error
 // from Parse is returned as is.
+//
+// Run is Runner{Exec: Exec}.Run.
 func Run(ctx context.Context, bin Binary, opts RunOptions) ([]Result, error) {
+	return local.Run(ctx, bin, opts)
+}
+
+// Run is the function Run, with r.Exec running the commands.
+func (r Runner) Run(ctx context.Context, bin Binary, opts RunOptions) ([]Result, error) {
 	if opts.Bench == "" {
 		opts.Bench = "."
 	}
@@ -168,7 +182,7 @@ func Run(ctx context.Context, bin Binary, opts RunOptions) ([]Result, error) {
 
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
-	out, err := command(ctx, bin.Dir, env, bin.Path, args...)
+	out, err := r.Exec(ctx, bin.Dir, env, bin.Path, args...)
 	if err != nil {
 		return nil, err
 	}

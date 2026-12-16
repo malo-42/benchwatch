@@ -1,6 +1,9 @@
 package bench
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
 // FullName returns the name as go test prints it, without "Benchmark":
 // Name, followed by "-<Procs>" if Procs is not 1. For example
@@ -31,4 +34,21 @@ func Samples(results []Result, unit string) ([]string, map[string][]float64) {
 		values[name] = append(values[name], v)
 	}
 	return names, values
+}
+
+// BenchFunc returns the benchmark function of a full name, without
+// "Benchmark": "ParseKV-4" gives "ParseKV", and "Encode/n=1.5-4" gives
+// "Encode".
+func BenchFunc(fullName string) string {
+	if top, _, ok := strings.Cut(fullName, "/"); ok {
+		return top
+	}
+	if i := strings.LastIndexByte(fullName, '-'); i > 0 && isDigits(fullName[i+1:]) {
+		return fullName[:i]
+	}
+	return fullName
+}
+
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }

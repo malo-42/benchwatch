@@ -25,8 +25,15 @@ const NoteModified = "benchmark modified, comparison not reliable"
 
 // PackageDir returns the absolute directory of the package importPath, with
 // "go list -f {{.Dir}} importPath" run in moduleDir by Exec.
+//
+// PackageDir is Runner{Exec: Exec}.PackageDir.
 func PackageDir(ctx context.Context, moduleDir, importPath string) (string, error) {
-	out, err := Exec(ctx, moduleDir, nil, "go", "list", "-f", "{{.Dir}}", importPath)
+	return local.PackageDir(ctx, moduleDir, importPath)
+}
+
+// PackageDir is the function PackageDir, with r.Exec running the commands.
+func (r Runner) PackageDir(ctx context.Context, moduleDir, importPath string) (string, error) {
+	out, err := r.Exec(ctx, moduleDir, nil, "go", "list", "-f", "{{.Dir}}", importPath)
 	if err != nil {
 		return "", err
 	}
@@ -39,9 +46,16 @@ var CompareUnits = []string{"ns/op", "B/op", "allocs/op"}
 // ListPackages returns, in the order of "go list", the import paths of the
 // packages matched by pattern (like "./...") that have at least one test
 // file (TestGoFiles or XTestGoFiles). go list is run in moduleDir with Exec.
+//
+// ListPackages is Runner{Exec: Exec}.ListPackages.
 func ListPackages(ctx context.Context, moduleDir, pattern string) ([]string, error) {
+	return local.ListPackages(ctx, moduleDir, pattern)
+}
+
+// ListPackages is the function ListPackages, with r.Exec running the commands.
+func (r Runner) ListPackages(ctx context.Context, moduleDir, pattern string) ([]string, error) {
 	const format = "{{.ImportPath}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}"
-	out, err := Exec(ctx, moduleDir, nil, "go", "list", "-f", format, pattern)
+	out, err := r.Exec(ctx, moduleDir, nil, "go", "list", "-f", format, pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +81,17 @@ type Pair struct{ Base, Head Binary }
 // An ErrNoBenchmarks (the filter matches nothing in this binary) is not an
 // error. Any other error stops everything and is wrapped:
 // "bench: round 3: <error>".
+//
+// Alternate is Runner{Exec: Exec}.Alternate.
 func Alternate(ctx context.Context, pairs []Pair, rounds int, opts RunOptions, progress func(round int)) (base, head []Result, err error) {
+	return local.Alternate(ctx, pairs, rounds, opts, progress)
+}
+
+// Alternate is the function Alternate, with r.Exec running the commands.
+func (r Runner) Alternate(ctx context.Context, pairs []Pair, rounds int, opts RunOptions, progress func(round int)) (base, head []Result, err error) {
 	opts.Count = 1
 	runOne := func(bin Binary) ([]Result, error) {
-		res, err := Run(ctx, bin, opts)
+		res, err := r.Run(ctx, bin, opts)
 		if errors.Is(err, ErrNoBenchmarks) {
 			return nil, nil
 		}
