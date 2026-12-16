@@ -184,6 +184,12 @@ func TestServe(t *testing.T) {
 	if code, body := send("POST", "/webhooks/github", `{"zen": "unsigned"}`); code != http.StatusUnauthorized || !strings.Contains(body, "invalid signature") {
 		t.Errorf("unsigned webhook: %d %s", code, body)
 	}
+	if code, body := get("/runs/1"); code != http.StatusOK || !strings.Contains(body, `<main id="app"`) {
+		t.Errorf("dashboard: %d %.200s", code, body)
+	}
+	if code, body := get("/api/nope"); code != http.StatusNotFound || !strings.Contains(body, `"code":"not_found"`) {
+		t.Errorf("unknown API path: %d %s", code, body)
+	}
 
 	// An open event stream does not hold the shutdown back.
 	streamEnded := openStream(t, base, env["DATABASE_URL"])

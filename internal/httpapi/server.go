@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	_ "embed"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"time"
@@ -24,6 +25,10 @@ type Config struct {
 	// The GitHub App. Without it, webhooks and sign-in answer 503.
 	WebhookSecret []byte        // secret of the webhook, to check the signature of the deliveries
 	OAuth         *github.OAuth // signs users in with GitHub
+
+	// Web holds the files of the dashboard (web.Dist()), served on every
+	// path outside the API. nil: no dashboard.
+	Web fs.FS
 }
 
 // DefaultRequestTimeout bounds the work of one API request, database
@@ -139,11 +144,17 @@ func (s *Server) wrap(rt route) http.Handler {
 }
 
 // Handler returns the handler of the whole API: every request gets an ID,
-// a log line and panic recovery, then goes to its route. A path or a method
-// that no route matches gets a JSON error, like every other error.
+// a log line and panic recovery, then goes to its route. A GET outside the
+// API that no route matches gets the dashboard, when there is one; any
+// other request that no route matches gets a JSON error, like every other
+// error.
 func (s *Server) Handler() http.Handler {
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := s.mux.Handler(r); pattern == "" {
+			if s.cfg.Web != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !apiPath(r.URL.Path) {
+				s.serveWeb(w, r)
+				return
+			}
 			s.noRoute(w, r)
 			return
 		}
