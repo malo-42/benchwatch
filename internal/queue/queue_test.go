@@ -349,3 +349,20 @@ func TestPoolLosesStaleJob(t *testing.T) {
 		return j.Status == "running" && *j.LockedBy == "other"
 	})
 }
+
+func TestPublish(t *testing.T) {
+	s := storetest.New(t)
+	ctx := t.Context()
+	if err := Publish(ctx, s.Queries, 12); err != nil {
+		t.Fatal(err)
+	}
+	q := New(s.Queries, "w1")
+	job, ok, err := q.Claim(ctx, KindPublish)
+	if err != nil || !ok {
+		t.Fatalf("Claim = %v, %v", ok, err)
+	}
+	var p PublishPayload
+	if err := json.Unmarshal(job.Payload, &p); err != nil || p.RunID != 12 || job.MaxAttempts != publishAttempts {
+		t.Errorf("job = %+v, payload %+v, %v", job, p, err)
+	}
+}

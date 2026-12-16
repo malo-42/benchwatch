@@ -34,14 +34,19 @@ func Permanent(err error) error {
 }
 
 // Enqueue adds a job of the given kind, with payload encoded in JSON, ready
-// at once. q may run in a transaction: the job then exists, and the workers
-// are woken, only when the transaction commits.
+// at once, with 3 attempts. q may run in a transaction: the job then
+// exists, and the workers are woken, only when the transaction commits.
 func Enqueue(ctx context.Context, q *store.Queries, kind string, payload any) (store.Job, error) {
+	return enqueueAttempts(ctx, q, kind, payload, nil)
+}
+
+// enqueueAttempts is Enqueue with a number of attempts; nil keeps the default.
+func enqueueAttempts(ctx context.Context, q *store.Queries, kind string, payload any, attempts *int32) (store.Job, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return store.Job{}, fmt.Errorf("queue: payload of %s: %w", kind, err)
 	}
-	job, err := q.EnqueueJob(ctx, store.EnqueueJobParams{Kind: kind, Payload: data})
+	job, err := q.EnqueueJob(ctx, store.EnqueueJobParams{Kind: kind, Payload: data, MaxAttempts: attempts})
 	if err != nil {
 		return store.Job{}, fmt.Errorf("queue: enqueue %s: %w", kind, err)
 	}
