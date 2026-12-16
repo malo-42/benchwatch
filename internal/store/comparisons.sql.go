@@ -220,3 +220,41 @@ func (q *Queries) ListRunComparisons(ctx context.Context, headRunID int64) ([]Li
 	}
 	return items, nil
 }
+
+const listRunFindings = `-- name: ListRunFindings :many
+SELECT f.id, f.comparison_id, f.kind, f.file, f.line, f.function, f.detail, f.score FROM findings f
+JOIN comparisons c ON c.id = f.comparison_id
+WHERE c.head_run_id = $1
+ORDER BY f.comparison_id, f.score DESC, f.id
+`
+
+// ListRunFindings returns the probable causes of every comparison of the
+// run, the strongest first.
+func (q *Queries) ListRunFindings(ctx context.Context, runID int64) ([]Finding, error) {
+	rows, err := q.db.Query(ctx, listRunFindings, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Finding{}
+	for rows.Next() {
+		var i Finding
+		if err := rows.Scan(
+			&i.ID,
+			&i.ComparisonID,
+			&i.Kind,
+			&i.File,
+			&i.Line,
+			&i.Function,
+			&i.Detail,
+			&i.Score,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

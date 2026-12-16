@@ -67,6 +67,20 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) (int64, e
 	return result.RowsAffected(), nil
 }
 
+const deleteUserAccess = `-- name: DeleteUserAccess :execrows
+DELETE FROM repository_access WHERE user_id = $1
+`
+
+// DeleteUserAccess removes every repository access of the user, before a
+// sign-in writes them again.
+func (q *Queries) DeleteUserAccess(ctx context.Context, userID int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUserAccess, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getSessionUser = `-- name: GetSessionUser :one
 SELECT users.id, users.github_id, users.login, users.name, users.avatar_url, users.created_at, users.updated_at, sessions.expires_at
 FROM sessions JOIN users ON users.id = sessions.user_id

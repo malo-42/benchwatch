@@ -10,6 +10,75 @@ import (
 	"time"
 )
 
+const approveRun = `-- name: ApproveRun :one
+UPDATE runs SET status = 'queued'
+WHERE id = $1 AND status = 'waiting'
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+`
+
+// ApproveRun puts a waiting run in the queue. No row: the run is not
+// waiting.
+func (q *Queries) ApproveRun(ctx context.Context, id int64) (Run, error) {
+	row := q.db.QueryRow(ctx, approveRun, id)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.RepositoryID,
+		&i.CommitSHA,
+		&i.BaseSHA,
+		&i.PRNumber,
+		&i.Status,
+		&i.GoVersion,
+		&i.Error,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const cancelRuns = `-- name: CancelRuns :many
+UPDATE runs
+SET status = 'cancelled', error = $1, finished_at = now()
+WHERE repository_id = $2 AND pr_number = $3
+  AND status IN ('waiting', 'queued') AND id <> $4
+RETURNING id
+`
+
+type CancelRunsParams struct {
+	Reason       string `json:"reason"`
+	RepositoryID int64  `json:"repository_id"`
+	PRNumber     *int32 `json:"pr_number"`
+	Keep         int64  `json:"keep"`
+}
+
+// CancelRuns cancels the runs of a pull request that have not started,
+// except the run keep (0 cancels them all), and returns their IDs.
+func (q *Queries) CancelRuns(ctx context.Context, arg CancelRunsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, cancelRuns,
+		arg.Reason,
+		arg.RepositoryID,
+		arg.PRNumber,
+		arg.Keep,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createRun = `-- name: CreateRun :one
 INSERT INTO runs (repository_id, commit_sha, base_sha, pr_number)
 VALUES ($1, $2, $3, $4)
@@ -30,6 +99,81 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 		arg.BaseSHA,
 		arg.PRNumber,
 	)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.RepositoryID,
+		&i.CommitSHA,
+		&i.BaseSHA,
+		&i.PRNumber,
+		&i.Status,
+		&i.GoVersion,
+		&i.Error,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const createWaitingRun = `-- name: CreateWaitingRun :one
+INSERT INTO runs (repository_id, commit_sha, base_sha, pr_number, status)
+VALUES ($1, $2, $3, $4, 'waiting')
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+`
+
+type CreateWaitingRunParams struct {
+	RepositoryID int64   `json:"repository_id"`
+	CommitSHA    string  `json:"commit_sha"`
+	BaseSHA      *string `json:"base_sha"`
+	PRNumber     *int32  `json:"pr_number"`
+}
+
+// CreateWaitingRun creates a run that waits for a maintainer's approval.
+func (q *Queries) CreateWaitingRun(ctx context.Context, arg CreateWaitingRunParams) (Run, error) {
+	row := q.db.QueryRow(ctx, createWaitingRun,
+		arg.RepositoryID,
+		arg.CommitSHA,
+		arg.BaseSHA,
+		arg.PRNumber,
+	)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.RepositoryID,
+		&i.CommitSHA,
+		&i.BaseSHA,
+		&i.PRNumber,
+		&i.Status,
+		&i.GoVersion,
+		&i.Error,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const findRun = `-- name: FindRun :one
+SELECT id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at FROM runs
+WHERE repository_id = $1 AND commit_sha = $2
+  AND pr_number IS NOT DISTINCT FROM $3::integer
+  AND status NOT IN ('failed', 'cancelled')
+ORDER BY id DESC
+LIMIT 1
+`
+
+type FindRunParams struct {
+	RepositoryID int64  `json:"repository_id"`
+	CommitSHA    string `json:"commit_sha"`
+	PRNumber     *int32 `json:"pr_number"`
+}
+
+// FindRun returns the latest run of the commit for the pull request, or
+// outside of any pull request when pr_number is NULL, that may still
+// give results: not failed nor cancelled.
+func (q *Queries) FindRun(ctx context.Context, arg FindRunParams) (Run, error) {
+	row := q.db.QueryRow(ctx, findRun, arg.RepositoryID, arg.CommitSHA, arg.PRNumber)
 	var i Run
 	err := row.Scan(
 		&i.ID,
@@ -102,6 +246,29 @@ func (q *Queries) GetRun(ctx context.Context, id int64) (Run, error) {
 		&i.FinishedAt,
 	)
 	return i, err
+}
+
+const hasNewerDoneRun = `-- name: HasNewerDoneRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs newer
+    WHERE newer.repository_id = $1 AND newer.pr_number = $2
+      AND newer.status = 'done' AND newer.id > $3
+)
+`
+
+type HasNewerDoneRunParams struct {
+	RepositoryID int64  `json:"repository_id"`
+	PRNumber     *int32 `json:"pr_number"`
+	ID           int64  `json:"id"`
+}
+
+// HasNewerDoneRun reports whether a newer run of the same pull request is
+// done: its results replace those of the run.
+func (q *Queries) HasNewerDoneRun(ctx context.Context, arg HasNewerDoneRunParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasNewerDoneRun, arg.RepositoryID, arg.PRNumber, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listRuns = `-- name: ListRuns :many
@@ -228,19 +395,23 @@ func (q *Queries) ResetRun(ctx context.Context, id int64) (Run, error) {
 
 const startRun = `-- name: StartRun :one
 UPDATE runs
-SET status = 'running', started_at = now(), go_version = $1
-WHERE id = $2 AND status = 'queued'
+SET status = 'running', started_at = now(), go_version = $1,
+    base_sha = coalesce($2, base_sha)
+WHERE id = $3 AND status = 'queued'
 RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
 `
 
 type StartRunParams struct {
-	GoVersion string `json:"go_version"`
-	ID        int64  `json:"id"`
+	GoVersion string  `json:"go_version"`
+	BaseSHA   *string `json:"base_sha"`
+	ID        int64   `json:"id"`
 }
 
-// StartRun moves a queued run to running. No row: the run is not queued.
+// StartRun moves a queued run to running. base_sha, if given, replaces the
+// base: the merge base that the worker found. No row: the run is not
+// queued.
 func (q *Queries) StartRun(ctx context.Context, arg StartRunParams) (Run, error) {
-	row := q.db.QueryRow(ctx, startRun, arg.GoVersion, arg.ID)
+	row := q.db.QueryRow(ctx, startRun, arg.GoVersion, arg.BaseSHA, arg.ID)
 	var i Run
 	err := row.Scan(
 		&i.ID,

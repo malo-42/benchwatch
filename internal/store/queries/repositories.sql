@@ -36,3 +36,25 @@ RETURNING *;
 -- DeleteRepositoriesOfInstallation removes the repositories of a deleted
 -- installation, with all their runs.
 DELETE FROM repositories WHERE installation_id = @installation_id;
+
+-- name: AddInstalledRepository :one
+-- AddInstalledRepository creates or updates a repository that an
+-- installation of the App reaches. Installation events do not tell the
+-- default branch: a new repository gets main, a known one keeps its own,
+-- until a push or a pull request event tells it.
+INSERT INTO repositories (github_id, owner, name, installation_id)
+VALUES (@github_id, @owner, @name, @installation_id)
+ON CONFLICT (github_id) DO UPDATE
+SET owner = excluded.owner,
+    name = excluded.name,
+    installation_id = excluded.installation_id,
+    updated_at = now()
+RETURNING *;
+
+-- name: DeleteRepositoryByGitHubID :execrows
+-- DeleteRepositoryByGitHubID removes a repository that the App can no
+-- longer reach, with all its runs.
+DELETE FROM repositories WHERE github_id = @github_id;
+
+-- name: ListRepositoriesByGitHubIDs :many
+SELECT * FROM repositories WHERE github_id = ANY (@github_ids::bigint[]) ORDER BY id;

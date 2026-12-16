@@ -33,3 +33,11 @@ SELECT sqlc.embed(comparisons),
 FROM comparisons
 WHERE comparisons.head_run_id = @head_run_id
 ORDER BY comparisons.verdict <> 'regression', comparisons.package, comparisons.benchmark, comparisons.unit;
+
+-- name: ListRunFindings :many
+-- ListRunFindings returns the probable causes of every comparison of the
+-- run, the strongest first.
+SELECT f.* FROM findings f
+JOIN comparisons c ON c.id = f.comparison_id
+WHERE c.head_run_id = @run_id
+ORDER BY f.comparison_id, f.score DESC, f.id;

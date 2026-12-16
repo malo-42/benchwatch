@@ -34,6 +34,13 @@ type Finding struct {
 	Score        float64 `json:"score"`
 }
 
+type GitHubCheck struct {
+	RunID      int64     `json:"run_id"`
+	CheckRunID int64     `json:"check_run_id"`
+	Digest     []byte    `json:"digest"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 type Job struct {
 	ID          int64      `json:"id"`
 	Kind        string     `json:"kind"`
