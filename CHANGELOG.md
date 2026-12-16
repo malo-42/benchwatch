@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The tag `v1` follows the latest 1.x version: `uses: malo-42/benchwatch@v1` in a workflow. The Release workflow moves it at each release (`scripts/move-major-tag.sh`).
 - `CONTRIBUTING.md`: how benchwatch is built, how to set up a machine and run the checks, and the conventions of a change.
 
 ### Changed

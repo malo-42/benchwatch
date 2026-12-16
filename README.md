@@ -240,8 +240,18 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: malo-42/benchwatch@v1.0.0
+      - uses: malo-42/benchwatch@v1
 ```
+
+`uses:` needs a version of the action, and GitHub has no `@latest`. Pick one of:
+
+| Version | Gets |
+| --- | --- |
+| `@v1` | the latest 1.x version, moved at each release: fixes and new features without breaking changes (recommended) |
+| `@v1.0.1` | this exact version, until you change it |
+| `@<commit SHA>` | this exact code: a tag can move, a full SHA cannot (the strictest choice) |
+
+Its inputs are all optional:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
