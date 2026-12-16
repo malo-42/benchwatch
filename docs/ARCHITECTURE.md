@@ -9,7 +9,7 @@ It ships as a standalone CLI, `bw`, and as a service made of a GitHub App, an AP
 ```mermaid
 flowchart LR
     GH[GitHub] -- webhooks --> API[cmd/api]
-    API -- checks, comments --> GH
+    API -- sign-in --> GH
     API <-- jobs, results --> PG[(PostgreSQL)]
     W[cmd/worker] <-- jobs, results --> PG
     W -- runs code in --> D[Docker containers]
@@ -22,7 +22,7 @@ flowchart LR
 | Binary | Role | May touch | Must not touch |
 | --- | --- | --- | --- |
 | `cmd/bw` | Compares two versions of the code locally, with no server. | Git, the Go toolchain, the local filesystem | PostgreSQL, Docker, the HTTP API |
-| `cmd/api` | Receives webhooks, serves the REST API, real-time events and the frontend. | PostgreSQL, the GitHub API | Docker, untrusted code |
+| `cmd/api` | Receives webhooks, signs users in, serves the REST API, real-time events and the frontend. | PostgreSQL, the GitHub API for sign-in only | Docker, untrusted code |
 | `cmd/worker` | Takes jobs from the queue, measures, compares and explains. | PostgreSQL, Docker, the GitHub API | Incoming HTTP traffic |
 
 `cmd/api` and `cmd/worker` never call each other: they only talk through PostgreSQL.
@@ -35,7 +35,7 @@ flowchart LR
 | `internal/stats` | Compares two series of measurements. |
 | `internal/workspace` | Prepares the code versions to compare. |
 | `internal/explain` | Finds the probable cause of a regression. |
-| `internal/github` | Talks to the GitHub API and verifies webhooks. |
+| `internal/github` | Talks to the GitHub API as an App or a user, and verifies webhooks. |
 | `internal/sandbox` | Runs untrusted code in a disposable container. |
 | `internal/store` | Provides access to the database ([data model](database.md)). |
 | `internal/queue` | Manages the job queue in PostgreSQL. |
@@ -71,18 +71,18 @@ sequenceDiagram
 
     GH->>API: 1. webhook (signed pull_request event)
     API->>API: 2. verify signature
-    API->>PG: 2. enqueue job
+    API->>PG: 2. run, measure job and publish job, one transaction
     API-->>GH: 2. 202 Accepted
     PG-->>W: 3. NOTIFY, worker takes the job
     W->>D: 3. build and run base and PR alternately (no network)
     D-->>W: 3. raw samples
     W->>W: 4. compare series, verdict per benchmark
     W->>W: 5. if regression, find probable cause
-    W->>PG: store results
+    W->>PG: store results and a publish job
     W->>GH: 6. check (green or red) and single PR comment
 ```
 
-Steps 3 to 5 run today: the job queue, the worker pool and the measure job are described in [worker.md](worker.md), and the REST API that serves the results in [api.md](api.md).
+Every step runs today. The GitHub App is described in [github-app.md](github-app.md), the job queue, the worker pools and the measure and publish jobs in [worker.md](worker.md), and the REST API that serves the results in [api.md](api.md). Only the worker publishes to GitHub, through `publish` jobs ([ADR 0004](adr/0004-github-par-les-jobs.md)).
 
 ## REST API
 
@@ -94,10 +94,12 @@ Steps 3 to 5 run today: the job queue, the worker pool and the measure job are d
 | log | one `slog` line per request, with the route pattern, the status, the duration and the user |
 | recover | a panic becomes a `500` and a log line with the stack |
 | router | `http.ServeMux`; an unknown path or method gets the JSON error format too |
-| rate limit | a token bucket per client address (`/api` only) |
+| rate limit | a token bucket per client address (`/api` and `/auth`) |
 | cross-origin | `http.CrossOriginProtection` refuses `POST` and `PATCH` from other origins |
 | timeout | a 10 s context, passed down to the database |
 | session | the `bw_session` cookie, looked up by its hash; the user goes in the context |
+
+`POST /webhooks/github` only gets the timeout: GitHub is not rate limited, and the signature of each delivery replaces the session.
 
 Handlers return an error instead of writing one; a single function turns any error into the JSON error format, and hides the details of unexpected ones. Repositories that a user cannot see answer `404`, like those that do not exist.
 
@@ -108,10 +110,11 @@ That is why it only runs inside a disposable container with no network (`--netwo
 
 `internal/sandbox` implements this with the Docker SDK, removes every container even on errors or cancellation, and finds orphans by their label so that the worker can remove them at startup ([details](sandbox.md)).
 
-Still to do (chapter 14): run pull requests from forks only after a maintainer approves them.
+Pull requests from forks run only when their author is an owner, a member or a collaborator of the repository, or once a maintainer adds the label `benchwatch:run` ([details](github-app.md#pull-requests-from-forks)). Webhooks are refused without a valid HMAC signature. The worker fetches private repositories with a short-lived token, limited to one repository and to reading its contents, that never appears in a command line or a file.
 
 ## Decisions
 
 - [ADR 0001: PostgreSQL is the only channel between API and worker](adr/0001-postgresql-seul-canal.md)
 - [ADR 0002: Regressions are judged with Mann-Whitney and a 5% threshold](adr/0002-mann-whitney.md)
 - [ADR 0003: The CLI comes first](adr/0003-cli-d-abord.md)
+- [ADR 0004: The worker publishes to GitHub through jobs](adr/0004-github-par-les-jobs.md)

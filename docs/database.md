@@ -11,6 +11,7 @@ erDiagram
     runs ||--o{ comparisons : "head_run_id"
     runs ||--o{ comparisons : "base_run_id"
     comparisons ||--o{ findings : "explained by"
+    runs ||--o| github_checks : "published as"
 
     repositories {
         bigint id PK
@@ -59,24 +60,30 @@ erDiagram
         text detail
         float score
     }
+    github_checks {
+        bigint run_id PK
+        bigint check_run_id
+        bytea digest
+    }
 ```
 
 | Table | Role |
 | --- | --- |
 | `repositories` | A connected GitHub repository. `github_id` is the stable key: a renamed repository keeps its row and its settings. |
-| `runs` | One execution on a commit: `queued`, then `running`, then `done` or `failed`. A pull request has a run for its head, with `base_sha` and `pr_number`. |
+| `runs` | One execution on a commit: `queued`, then `running`, then `done` or `failed`. A run of a fork starts `waiting` for a maintainer, and a run that a newer commit made useless before it started is `cancelled`. A pull request has a run for each head commit, with `base_sha` and `pr_number`; `base_sha` becomes the merge base that was measured. |
 | `samples` | One raw measurement of one benchmark. Raw samples are kept, so verdicts can be computed again with other settings. |
 | `comparisons` | The verdict of one benchmark and one unit, head run against base run, with the medians, the change and the p-value. |
 | `findings` | A probable cause of a regression, with its evidence and its score. |
 | `jobs` | The work queue of the workers, described in [worker.md](worker.md). |
 | `users` | A user of the dashboard, keyed by GitHub ID like repositories. |
 | `sessions` | A signed-in session: the SHA-256 of its token, its user and its expiry date ([api.md](api.md#sessions-and-permissions)). |
-| `repository_access` | The permission of a user on a repository: `read`, `write` or `admin`. |
+| `repository_access` | The permission of a user on a repository: `read`, `write` or `admin`, copied from GitHub at each sign-in. |
+| `github_checks` | The check run published on GitHub for a run, and the SHA-256 of what was sent last, so an unchanged state is not sent again ([worker.md](worker.md#the-publish-and-approve-jobs)). |
 
 Rules that the schema enforces rather than the code:
 
 - Enumerations (`status`, `unit`, `verdict`, `kind`) are `text` columns with a `CHECK` constraint: adding a value is a one-line migration, and the values are the constants of the code (`bench.VerdictRegression` is `regression`).
-- Commit hashes are full lowercase SHA-1 or SHA-256 hashes; a run has `started_at` exactly when it left the queue and `finished_at` exactly when it is over.
+- Commit hashes are full lowercase SHA-1 or SHA-256 hashes; a run has `started_at` exactly when a worker took it and `finished_at` exactly when it is over (`done`, `failed` or `cancelled`). A cancelled run never started.
 - Deleting a repository deletes its runs, samples, comparisons and findings (`ON DELETE CASCADE`).
 - Dates are `timestamptz`, identities are `bigint GENERATED ALWAYS AS IDENTITY`.
 - `settings` is a JSON object read into `store.Settings`; a missing field means "the default of benchwatch" (`Resolved`), so defaults can change without a migration.

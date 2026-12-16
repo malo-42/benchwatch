@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The GitHub App ([docs/github-app.md](docs/github-app.md)). `POST /webhooks/github` checks the HMAC signature of each delivery. It creates a run for each new commit of a pull request, measured against its merge base, and for each push to the default branch. It cancels the runs that a newer commit or the closing of the pull request made useless, and follows the installations of the App. A delivery sent again changes nothing.
+- Pull requests from forks whose author is not an owner, a member or a collaborator wait until a maintainer with write access adds the label `benchwatch:run`.
+- `cmd/worker` publishes a `benchwatch` check run for each run (queued, in progress, then success, failure on a regression, neutral when the code could not be measured, or cancelled) and a single comment per pull request, updated at each commit. A state already published is not sent again, and an advisory lock per pull request prevents duplicates. GitHub is only called from `publish` jobs, in a pool of their own ([ADR 0004](docs/adr/0004-github-par-les-jobs.md)).
+- Sign-in with GitHub: `GET /auth/login` and `GET /auth/callback`, the OAuth web flow of the App with PKCE. The permissions of a user mirror their roles on GitHub at each sign-in. New error code `bad_gateway` (502).
+- `internal/github`: App authentication (JWT, installation tokens cached until 5 minutes before they expire), `ParseWebhook` and `VerifySignature`, check runs, the permission of a collaborator, OAuth with PKCE, the user and their repositories.
+- `cmd/worker` fetches private repositories with a read-only installation token limited to the repository, passed to git in an HTTP header.
+- Migration 0004: the run statuses `waiting` and `cancelled`, and `github_checks`.
+- `config`: the `BENCHWATCH_GITHUB_*` settings, all or none, with the private key inline or in a file.
 - `cmd/api` and `internal/httpapi`: the REST API. Repositories the user can see, benchmarks with their latest medians and their history, runs with their verdicts, comparisons with their probable causes, `POST /api/repos/{id}/runs` to measure a commit, `PATCH /api/repos/{id}/settings` with a JSON merge patch, `/healthz` and `/readyz`. Built on `http.ServeMux` with its own middlewares: request IDs, request logs, panic recovery, rate limit per client, cross-origin protection, request timeouts and session cookies. One JSON error format with stable codes, cursor pagination, server timeouts and a graceful shutdown.
 - `internal/httpapi/openapi.json`: the OpenAPI 3.1 description of the API, served at `/api/openapi.json` and checked against the routes and the responses by the tests.
 - Migration 0003: `users`, `sessions` (hashed tokens) and `repository_access` (`read`, `write`, `admin`), and the queries of the API.
@@ -25,6 +33,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `cmd/worker` fetches with a treeless partial clone (`--filter=tree:0`) instead of `--depth=1`, which is enough to find the merge base; the files come on demand.
+- A run requested with `POST /api/repos/{id}/runs` also publishes its check run.
+- `internal/github`: the REST client moves to `client.go`, with `APIError`.
 - `internal/bench`: `Runner` runs `go` and the test binaries through an injectable `ExecFunc`, so the same code runs on the host for `bw` and in a container for the worker. The package functions keep their behavior.
 - `internal/explain`: `Regressions` finds the probable causes of every regression of a comparison; `bw compare` and the worker share it.
 - `make test-db` also runs the tests of `internal/queue`, `internal/httpapi`, `cmd/worker` and `cmd/api`.
