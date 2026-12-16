@@ -43,6 +43,8 @@ benchwatch follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). A
 
 2. **The release.** Once both images are pushed, it runs [scripts/dist.sh](../scripts/dist.sh), which builds `bw` for Linux and macOS, on amd64 and arm64, and packs each binary with the README and the license in `bw_1.1.0_<os>_<arch>.tar.gz`, with their SHA-256 in `checksums.txt`. It stops if a binary does not report the version of the tag. Then it creates the GitHub release of the tag, whose notes are the section of the version in `CHANGELOG.md` followed by the install commands.
 
+3. **The major tag.** [scripts/move-major-tag.sh](../scripts/move-major-tag.sh) points the tag `v1` at the new version and pushes it, so that workflows with `uses: malo-42/benchwatch@v1` get it. A pre-release (`v1.2.0-rc.1`), or a fix of an older line (`v1.0.2` after `v1.1.0`), leaves it alone; `v2.0.0` creates `v2`. To move it by hand, run the script with the version, from a clone that can push tags.
+
 There is no build of `bw` for Windows: it stops the benchmarks with their process group, which Windows lacks. Under Windows, WSL runs the Linux archive.
 
 ### When a job fails

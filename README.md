@@ -6,23 +6,115 @@ Continuous benchmarking for Go: catch performance regressions in every pull requ
 
 > **Status:** version 1.0. `bw` works on any Go repository with benchmarks, on your machine or in GitHub Actions. The service, a GitHub App that measures each pull request in containers, with its dashboard, starts with `docker compose up`.
 
+[Quick start](#quick-start) · [Usage](#usage) · [GitHub Action](#github-action) · [GitHub App and dashboard](#github-app) · [Contributing](#contributing)
+
 ## Why
 
 A performance regression almost never shows up in code review. A `string` conversion inside a loop, or a closure that makes a variable escape to the heap, is invisible when reading a diff. It is usually discovered weeks later, in production.
 
 benchwatch runs the benchmarks of both versions, decides with a real statistical test whether they differ, and points at the probable cause.
 
-## Install
+## Quick start
+
+You need Go 1.27.4 or newer and Git. Already at ease with Go benchmarks? Install `bw`, then jump to [Usage](#usage).
+
+### 1. Install bw
 
 ```sh
 go install github.com/malo-42/benchwatch/cmd/bw@latest
+bw version
 ```
 
-Requirements: Go and Git in your `PATH`. No configuration, no server. You can also download `bw` for Linux or macOS from the [releases](https://github.com/malo-42/benchwatch/releases).
+`go install` puts programs in `~/go/bin` (more precisely `$(go env GOPATH)/bin`). If your shell answers `bw: command not found`, that directory is not in your `PATH` yet. Add it, then open a new terminal:
+
+```sh
+echo 'export PATH="$PATH:$HOME/go/bin"' >> ~/.bashrc    # ~/.zshrc with zsh
+```
+
+No configuration, no server. You can also download `bw` for Linux or macOS from the [releases](https://github.com/malo-42/benchwatch/releases), or install Go itself from [go.dev/doc/install](https://go.dev/doc/install). With an older Go from your distribution, `GOTOOLCHAIN=auto go install …` fetches the Go that `bw` needs.
+
+### 2. Try it on a small project
+
+A benchmark is a function `BenchmarkXxx(b *testing.B)` in a `_test.go` file, which runs the code to measure in a `for b.Loop()` loop: `go test -bench .` runs it and prints the time of one call. Create a module with one function and its benchmark, and commit it:
+
+```sh
+mkdir hello && cd hello
+git init && go mod init example.com/hello
+cat > hello.go <<'GO'
+package hello
+
+// Greet returns a greeting for name.
+func Greet(name string) string {
+	return "Hello, " + name + "!"
+}
+GO
+cat > hello_test.go <<'GO'
+package hello
+
+import "testing"
+
+func BenchmarkGreet(b *testing.B) {
+	for b.Loop() {
+		Greet("Gopher")
+	}
+}
+GO
+git add . && git commit -m "first version"
+```
+
+Now change `Greet` the way many people would, with `fmt.Sprintf`, and do not commit:
+
+```sh
+cat > hello.go <<'GO'
+package hello
+
+import "fmt"
+
+// Greet returns a greeting for name.
+func Greet(name string) string {
+	return fmt.Sprintf("Hello, %s!", name)
+}
+GO
+bw compare
+```
+
+`bw compare` measures the last commit and your current files ten times each, alternately, which takes about half a minute here:
+
+```console
+$ bw compare
+bw: base HEAD (3a7ce5d), head . (working tree)
+bw: 1 package(s) compiled, 10 alternating rounds
+…
+VERDICT     PACKAGE  BENCHMARK  UNIT       BASE        HEAD        DELTA     P
+regression  hello    Greet-4    ns/op      13.36 ± 2%  51.22 ± 3%  +283.49%  0.000
+regression  hello    Greet-4    B/op       0 ± 0%      16 ± 0%     ?         0.000
+regression  hello    Greet-4    allocs/op  0 ± 0%      1 ± 0%      ?         0.000
+
+regressions 3 · improvements 0 · negligible 0 · unchanged 0 · uncertain 0 · modified 0
+
+Probable causes · hello Greet-4 (ns/op)
+  1. compiler · hello.go:7 · Greet: name escapes to heap
+  2. profile · 94% in fmt.Sprintf (0% before)
+  3. profile · 42% in fmt.(*pp).doPrintf (0% before)
+…
+```
+
+### 3. Read the report
+
+- **One row per benchmark and unit.** `ns/op` is the time of one call, in nanoseconds. `B/op` and `allocs/op` are the bytes and the number of memory allocations of one call.
+- **`BASE` and `HEAD`** are the medians of the ten runs of each version. `± 2%` is the width of their 95% confidence interval: a small value means stable measurements. `DELTA` is the change of the median, or `?` when the base is 0.
+- **`P`** is the p-value of the statistical test: the probability of seeing such a difference if the code had not changed. A change is a `regression` or an `improvement` only when `P` is below 0.05 and the change is at least 5%: noise alone almost never gets there.
+- **Probable causes** come from the compiler and from profiles of the benchmark. Here, `fmt.Sprintf` makes `name` escape to the heap, hence one allocation per call, and takes 94% of the time. They are clues with their evidence, not proofs.
+
+The exit code is `1` when there is a regression, which makes `bw compare` easy to use in a script or a CI job.
+
+### 4. On your own project
+
+Run `bw compare` anywhere inside a Go module that lives in a Git repository and has benchmarks: it compares your last commit with your current files. `bw compare main` compares the branch `main` with your current files. Your files are never modified: each version is measured in a temporary copy. The next section shows every way to pick the two versions.
 
 ## Usage
 
-Run `bw compare` from anywhere inside a Go module that lives in a Git repository. The verdict comes first, then the evidence:
+Run `bw compare` from anywhere inside a Go module that lives in a Git repository. The verdict comes first, then the evidence. Rows marked `~` did not change significantly:
 
 ```console
 $ bw compare
@@ -148,8 +240,18 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: malo-42/benchwatch@v1.0.0
+      - uses: malo-42/benchwatch@v1
 ```
+
+`uses:` needs a version of the action, and GitHub has no `@latest`. Pick one of:
+
+| Version | Gets |
+| --- | --- |
+| `@v1` | the latest 1.x version, moved at each release: fixes and new features without breaking changes (recommended) |
+| `@v1.0.1` | this exact version, until you change it |
+| `@<commit SHA>` | this exact code: a tag can move, a full SHA cannot (the strictest choice) |
+
+Its inputs are all optional:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -181,64 +283,9 @@ make up                # docker compose up -d --build --wait
 
 Then open <http://localhost:8080>. Two profiles add HTTPS with Caddy and Let's Encrypt, and monitoring with Prometheus. [docs/deploy.md](docs/deploy.md) covers a public server, upgrades and backups, [docs/operations.md](docs/operations.md) the metrics, alerts, profiles and logs, and [docs/release.md](docs/release.md) how a version is published.
 
-## How it works
+## Contributing
 
-| Package | Role |
-| --- | --- |
-| `internal/workspace` | Resolves versions with Git and extracts them into temporary directories. |
-| `internal/bench` | Compiles test binaries once (`go test -c`), runs base and head alternately with a guaranteed timeout, parses the results and computes verdicts. |
-| `internal/explain` | Reads the escape analysis and inlining decisions of the compiler, CPU and memory profiles and the static call graph, finds what changed and ranks the probable causes. |
-| `internal/stats` | Medians, exact confidence intervals and an exact Mann-Whitney U test. Results match `benchstat` digit for digit. |
-| `internal/github` | The GitHub REST client: the single benchwatch comment of a pull request, App authentication (JWT, installation tokens), signed webhooks, check runs, and sign-in with OAuth and PKCE. |
-| `internal/store` | Access to PostgreSQL with pgx: migrations embedded in the binaries, queries generated by sqlc, transactions. Used by the API and the worker, never by `bw`. |
-| `internal/sandbox` | Runs a command in a disposable Docker container with no network, a read-only filesystem, no capabilities and bounded CPU, memory and processes, and always removes it. Used by the worker, never by `bw`. |
-| `internal/queue` | The job queue in PostgreSQL (`FOR UPDATE SKIP LOCKED`, `LISTEN/NOTIFY`, retries with backoff, heartbeats) and the worker pool with its graceful shutdown. |
-| `internal/config` | Loads and validates the configuration of the servers from environment variables. |
-| `cmd/worker` | Takes `measure` jobs: fetches both commits, measures them alternately in containers without network, compares, explains and stores the results. Then publishes them on GitHub through `publish` jobs. |
-| `internal/httpapi`, `cmd/api` | The REST API on the router of the standard library, with its own middlewares (request IDs, logs, panic recovery, rate limit, cross-origin protection, timeouts, sessions), a single error format, cursor pagination and an OpenAPI 3.1 description. It also receives the webhooks of the GitHub App, signs users in with GitHub, streams the life of each run as server-sent events, and serves the dashboard. |
-| `web` | The dashboard: TypeScript in `strict` mode built by Vite, with a client generated from the OpenAPI description, embedded in `cmd/api` with `go:embed`. |
-| `internal/admin` | The private address of the API and the worker: Prometheus metrics, `pprof` profiles and health checks. |
-
-More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/sandbox.md](docs/sandbox.md), [docs/database.md](docs/database.md), [docs/worker.md](docs/worker.md), [docs/api.md](docs/api.md), [docs/github-app.md](docs/github-app.md), [docs/dashboard.md](docs/dashboard.md), [docs/deploy.md](docs/deploy.md), [docs/operations.md](docs/operations.md), [docs/release.md](docs/release.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
-
-## Development
-
-On Fedora, natively or under WSL 2, two commands set up everything and check it:
-
-```sh
-make install    # Go, golangci-lint, sqlc, Node.js and Docker, only what is missing
-make test-all   # starts PostgreSQL, then go vet, golangci-lint, the dashboard checks and every test
-```
-
-`make install` runs [scripts/install.sh](scripts/install.sh). It asks for your password through `sudo` when it installs a package, can be run again at any time, and ends with what is left to do, if anything: open a new terminal for the `PATH`, log in again for the `docker` group, or restart WSL once so that systemd starts Docker (`wsl --shutdown` in PowerShell). `DRY_RUN=1 make install` shows what it would do without changing anything, `INSTALL_DOCKER=0` leaves Docker alone and `INSTALL_NODE=0` leaves Node.js alone. On a machine without `make`, run `sudo dnf install -y make` first, or run `bash scripts/install.sh` directly. On another system, install by hand Go (see `go.mod`), Git, `make`, gcc, [golangci-lint](https://golangci-lint.run/) v2.16, [sqlc](https://sqlc.dev) v1.31, Node.js 22.12 or newer with npm, and Docker with the Compose plugin. Node.js only builds and checks the dashboard: its build is committed in `web/dist`, so `go build` and `go install` need Go alone. Under WSL, it must be the Node.js of Linux: `make install` and `make web` refuse the `npm` of Windows that the `PATH` of WSL also holds ([dashboard.md](docs/dashboard.md#working-on-it)).
-
-| Target | What it does |
-| --- | --- |
-| `make check` | `go vet`, `golangci-lint` and `go test -race`, without PostgreSQL: the database tests are skipped |
-| `make test-all` | `make db`, then `go vet`, `golangci-lint`, `make web-check` and `go test -race -count=1` on every package, database and Docker tests included (about 3 minutes) |
-| `make db` | starts PostgreSQL 18 with Docker Compose on `localhost:5432` |
-| `make test-db` | only the tests that need PostgreSQL (`internal/store`, `internal/queue`, `internal/httpapi`, `cmd/worker`, `cmd/api`) |
-| `make sqlc` | regenerates the query code after a change in `internal/store/queries` ([docs/database.md](docs/database.md)) |
-| `make web` | builds the dashboard into `web/dist`, after regenerating its API client from `openapi.json` |
-| `make web-check` | `make web`, then the type check and the tests of the dashboard; fails if `web/dist` or the client changed and are not committed |
-| `make web-dev` | serves the dashboard with live reload on `localhost:5173`, in front of the API on `localhost:8080` |
-| `make up`, `make down` | builds and starts the whole service with Docker Compose, then stops it ([docs/deploy.md](docs/deploy.md)) |
-| `make images` | builds the images of the API and the worker |
-| `make dist` | builds the archives of `bw` and the notes of a release into `dist/` ([docs/release.md](docs/release.md)) |
-| `make help` | lists every target |
-
-GitHub Actions runs the same checks on every pull request, plus `govulncheck` and the whole service started with `docker compose up` ([.github/workflows/ci.yml](.github/workflows/ci.yml)). It pulls the images of Docker Hub from `mirror.gcr.io`, which does not refuse the runners the way Docker Hub can ([scripts/pull-from-mirror.sh](scripts/pull-from-mirror.sh)).
-
-Tests that run `go`, `git` or Docker are skipped with `go test -short`. The Docker tests run when a daemon is reachable and are skipped otherwise; the first run pulls `golang:1.27.5`, which takes a while. Like a worker that starts, they remove every container of benchwatch on the machine: a job that the service of `make up` runs meanwhile is cut, then retried.
-
-To run the worker on your machine and give it a job, see [docs/worker.md](docs/worker.md#try-it); to run the API and query it, see [docs/api.md](docs/api.md#running-it).
-
-To also run the benchmarks of a real project, point `BW_REAL_MODULE` at a clone:
-
-```sh
-git clone https://github.com/google/uuid /tmp/uuid
-BW_REAL_MODULE=/tmp/uuid go test -run '^TestRealProject$' -v ./internal/bench/
-```
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how benchwatch is built, how to set up a machine and run the tests, and the conventions of the project.
 
 ## License
 
