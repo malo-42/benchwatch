@@ -1,0 +1,10 @@
+# Sent to the Docker build: everything Git tracks, .git included, so that
+# go build stamps the version of the commit into the binaries. What Git
+# ignores stays out.
+/bin/
+/bw
+*.test
+*.out
+*.prof
+.env
+/web/node_modules/

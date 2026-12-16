@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean db fmt install lint sqlc test test-all test-db tidy vet web web-check web-dev help
+.PHONY: build check clean db fmt images install lint sqlc test test-all test-db tidy vet web web-check web-dev help
 
 TEST_DATABASE_URL ?= postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable
 # Packages whose tests need PostgreSQL.
@@ -19,6 +19,10 @@ db: ## Start PostgreSQL in Docker and wait until it is ready
 
 fmt: ## Format code (gofmt, goimports)
 	golangci-lint fmt
+
+images: ## Build the Docker images of the API and the worker
+	docker build --target api -t benchwatch-api .
+	docker build --target worker -t benchwatch-worker .
 
 install: ## Install Go, golangci-lint, sqlc, Node.js and Docker (Fedora, WSL included)
 	bash scripts/install.sh
