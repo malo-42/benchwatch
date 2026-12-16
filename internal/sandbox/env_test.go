@@ -128,3 +128,20 @@ func TestParseUser(t *testing.T) {
 		}
 	}
 }
+
+func TestPing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Docker test skipped with -short")
+	}
+	err := Ping(t.Context())
+	if errors.Is(err, ErrUnavailable) {
+		t.Skipf("Docker test skipped: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOCKER_HOST", "unix:///nonexistent/docker.sock")
+	if err := Ping(t.Context()); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("Ping without a daemon = %v, want ErrUnavailable", err)
+	}
+}

@@ -338,3 +338,21 @@ func ctxOr(ctx context.Context, err error) error {
 	}
 	return err
 }
+
+// Ping checks that the Docker daemon answers, with a client of its own
+// that it closes: the readiness check of a process that uses the sandbox.
+// Failure: ErrUnavailable, wrapped.
+func Ping(ctx context.Context) error {
+	cli, err := client.New(client.FromEnv)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	_, err = cli.Ping(ctx, client.PingOptions{})
+	if cerr := cli.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return nil
+}
