@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/malo-42/benchwatch/internal/bench"
@@ -24,7 +25,13 @@ var (
 	ErrBadArgs = errors.New("workspace: invalid arguments")
 	// ErrUnknownRev is returned when Git cannot find the requested commit.
 	ErrUnknownRev = errors.New("workspace: unknown revision")
+	// ErrBadPR is returned when what follows "pr:" is not a strictly
+	// positive integer. It is wrapped with the spec.
+	ErrBadPR = errors.New("workspace: invalid PR number")
 )
+
+// PRPrefix starts the spec of a GitHub pull request: pr:123.
+const PRPrefix = "pr:"
 
 // Version is a version of the code extracted on disk.
 type Version struct {
@@ -35,16 +42,24 @@ type Version struct {
 
 // ParseArgs turns the arguments of "bw compare" into two specs:
 //
+//	pr:N          pr:N and pr:N (checked later by ExpandPR)
 //	(none)        HEAD and .
 //	A             A and .
 //	A...B         A...B and B (an empty side means HEAD)
 //	A B           A and B
 //
-// An empty argument, an argument with ".." but not "...", "." on a side of
-// "...", "..." with two arguments and three arguments or more are rejected
-// with ErrBadArgs wrapped with the offending argument:
-// `workspace: invalid arguments: "a..b"`. ParseArgs runs no command.
+// "pr:" with another argument, an empty argument, an argument with ".." but
+// not "...", "." on a side of "...", "..." with two arguments and three
+// arguments or more are rejected with ErrBadArgs wrapped with the offending
+// argument: `workspace: invalid arguments: "a..b"`. ParseArgs runs no
+// command.
 func ParseArgs(args []string) (base, head string, err error) {
+	if len(args) == 1 && strings.HasPrefix(args[0], PRPrefix) {
+		return args[0], args[0], nil
+	}
+	if len(args) == 2 && (strings.HasPrefix(args[0], PRPrefix) || strings.HasPrefix(args[1], PRPrefix)) {
+		return "", "", fmt.Errorf("%w: %q is used alone", ErrBadArgs, PRPrefix)
+	}
 	for _, a := range args {
 		if a == "" || (strings.Contains(a, "..") && !strings.Contains(a, "...")) {
 			return "", "", fmt.Errorf("%w: %q", ErrBadArgs, a)
@@ -76,6 +91,34 @@ func ParseArgs(args []string) (base, head string, err error) {
 	default:
 		return "", "", fmt.Errorf("%w: %q", ErrBadArgs, strings.Join(args, " "))
 	}
+}
+
+// ExpandPR returns base and head unchanged if base does not start with
+// "pr:". Otherwise, with N the integer that follows (strconv.Atoi, written
+// back without leading zeros), it runs in repo "git fetch --no-tags origin
+// +refs/pull/N/head:refs/bw/pr/N" and returns
+// ("origin/HEAD...refs/bw/pr/N", "refs/bw/pr/N"): the default branch and
+// the pull request from their merge base, like the "Files changed" tab.
+func ExpandPR(ctx context.Context, repo, base, head string) (string, string, error) {
+	rest, ok := strings.CutPrefix(base, PRPrefix)
+	if !ok {
+		return base, head, nil
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n <= 0 {
+		return "", "", fmt.Errorf("%w: %q", ErrBadPR, base)
+	}
+	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "origin/HEAD"); err != nil {
+		if ctx.Err() != nil {
+			return "", "", err
+		}
+		return "", "", errors.New("workspace: origin/HEAD is not set, run: git remote set-head origin --auto")
+	}
+	ref := "refs/bw/pr/" + strconv.Itoa(n)
+	if _, err := git(ctx, repo, "fetch", "--no-tags", "origin", fmt.Sprintf("+refs/pull/%d/head:%s", n, ref)); err != nil {
+		return "", "", err
+	}
+	return "origin/HEAD..." + ref, ref, nil
 }
 
 // git runs git with args in repo and returns its trimmed output.

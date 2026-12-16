@@ -28,6 +28,7 @@ Commands:
   compare   Compare the performance of two versions of the code
   compiler  Show the compiler decisions that changed
   profile   Compare the profiles of a benchmark
+  comment   Publish a report as a pull request comment
   version   Show the bw version
   help      Show this help
 `)
@@ -50,6 +51,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runCompiler(ctx, args[1:], stdout, stderr)
 	case "profile":
 		return runProfile(ctx, args[1:], stdout, stderr)
+	case "comment":
+		return runComment(ctx, args[1:], stdout, stderr)
 	case "version":
 		info, ok := debug.ReadBuildInfo()
 		_, _ = fmt.Fprintln(stdout, versionString(info, ok))

@@ -10,14 +10,28 @@ import (
 	"github.com/malo-42/benchwatch/internal/stats"
 )
 
-// The five verdicts of a report row.
+// The verdicts of a report row.
 const (
 	VerdictUnknown     = "?"           // stats.Compare returned an error
 	VerdictSame        = "~"           // the difference is not significant
 	VerdictRegression  = "regression"  // significant and at least threshold % worse
 	VerdictImprovement = "improvement" // significant and at least threshold % better
 	VerdictSmall       = "negligible"  // significant but below the threshold
+	VerdictModified    = "modified"    // the benchmark or its testdata changed
 )
+
+// NoteModified is the Note of the rows whose verdict is VerdictModified.
+const NoteModified = "benchmark modified, comparison not reliable"
+
+// PackageDir returns the absolute directory of the package importPath, with
+// "go list -f {{.Dir}} importPath" run in moduleDir by Exec.
+func PackageDir(ctx context.Context, moduleDir, importPath string) (string, error) {
+	out, err := Exec(ctx, moduleDir, nil, "go", "list", "-f", "{{.Dir}}", importPath)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
 
 // CompareUnits are the units compared by CompareResults, in this order.
 var CompareUnits = []string{"ns/op", "B/op", "allocs/op"}
@@ -95,7 +109,7 @@ type Row struct {
 	P         float64 `json:"p,omitzero"` // p-value; 0 if the verdict is "?"
 	NBase     int     `json:"n_base"`     // number of base measurements
 	NHead     int     `json:"n_head"`     // number of head measurements
-	Verdict   string  `json:"verdict"`    // one of the five Verdict constants
+	Verdict   string  `json:"verdict"`    // one of the Verdict constants
 	Note      string  `json:"note,omitzero"`
 }
 

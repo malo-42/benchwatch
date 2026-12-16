@@ -2,7 +2,7 @@
 
 Continuous benchmarking for Go: catch performance regressions in every pull request and explain why a function got slower.
 
-> **Status:** `bw` v0.1 works on any Go repository with benchmarks. The explanation engine and the hosted service are in progress.
+> **Status:** `bw` v0.2 works on any Go repository with benchmarks, on your machine or in GitHub Actions. The hosted service is in progress.
 
 ## Why
 
@@ -20,7 +20,7 @@ Requirements: Go and Git in your `PATH`. No configuration, no server.
 
 ## Usage
 
-Run `bw compare` from anywhere inside a Go module that lives in a Git repository:
+Run `bw compare` from anywhere inside a Go module that lives in a Git repository. The verdict comes first, then the evidence:
 
 ```console
 $ bw compare
@@ -29,14 +29,19 @@ bw: 1 package(s) compiled, 10 alternating rounds
 bw: round 1/10
 …
 VERDICT     PACKAGE  BENCHMARK  UNIT       BASE        HEAD        DELTA     P
-regression  kv       ParseKV-4  ns/op      448.9 ± 8%  645.8 ± 5%  +43.85%   0.000
-regression  kv       ParseKV-4  B/op       464 ± 0%    720 ± 0%    +55.17%   0.000
-regression  kv       ParseKV-4  allocs/op  3 ± 0%      11 ± 0%     +266.67%  0.000
-~           kv       Join-4     ns/op      85.47 ± 8%  87.48 ± 6%  ~         0.280
-~           kv       Join-4     B/op       56 ± 0%     56 ± 0%     ~         1.000
-~           kv       Join-4     allocs/op  3 ± 0%      3 ± 0%      ~         1.000
+regression  kv       ParseKV-4  ns/op      251.8 ± 5%  365.4 ± 5%  +45.07%   0.000
+regression  kv       ParseKV-4  B/op       400 ± 0%    528 ± 0%    +32.00%   0.000
+regression  kv       ParseKV-4  allocs/op  3 ± 0%      7 ± 0%      +133.33%  0.000
+~           kv       Join-4     ns/op      32.94 ± 4%  33.59 ± 4%  ~         0.218
+~           kv       Join-4     B/op       8 ± 0%      8 ± 0%      ~         1.000
+~           kv       Join-4     allocs/op  1 ± 0%      1 ± 0%      ~         1.000
 
-regressions 3 · improvements 0 · negligible 0 · unchanged 3 · uncertain 0
+regressions 3 · improvements 0 · negligible 0 · unchanged 3 · uncertain 0 · modified 0
+
+Probable causes · kv ParseKV-4 (ns/op)
+  1. profile · 26% in strings.SplitN (0% before)
+  2. profile · 36% in strings.genSplit (20% before)
+…
 ```
 
 | Command | Compares |
@@ -45,6 +50,39 @@ regressions 3 · improvements 0 · negligible 0 · unchanged 3 · uncertain 0
 | `bw compare main` | `main` with the current files |
 | `bw compare v1.2.0 HEAD` | two given versions (commits, branches, tags, `HEAD~3`…) |
 | `bw compare main...my-branch` | the merge base of `my-branch` and `main` with `my-branch`, like a GitHub pull request |
+| `bw compare pr:123` | the base of pull request 123 with its latest commit (fetched from `origin`) |
+
+Each version is extracted into a temporary directory (`git worktree` for a commit, a copy for the current files). Your working directory is never modified, and temporary directories are always removed, even on error or Ctrl+C.
+
+### Probable causes
+
+For each regression, `bw compare` looks for its probable causes: the escape analysis and inlining decisions of the compiler that changed in the package, and the functions whose share of the CPU time or of the allocations grew in the profile of the benchmark. It keeps the three strongest, and always shows the evidence:
+
+```console
+$ bw compare -bench Total
+…
+Probable causes · panier Total-4 (ns/op)
+  1. compiler · panier.go:9 · Total is no longer inlined (function too complex: cost 92 exceeds budget 80)
+  2. compiler · panier.go:13 · Total: l.Qte escapes to heap
+```
+
+These are probable causes, not proofs. `-why=false` skips this step. See [docs/explanations.md](docs/explanations.md) for the rules.
+
+### Guards
+
+Before compiling anything, `bw compare` reads what changed between the two versions, package by package:
+
+- **Modified benchmark.** If the code of a benchmark function, or the `testdata` directory of its package, changed, its rows get the verdict `modified` (note: "benchmark modified, comparison not reliable") instead of a misleading result.
+- **Uncovered code.** Changed functions that no benchmark reaches, according to the static call graph of the package, are listed: `Changed code not covered (approximation): panier.Export`.
+- **Nothing to measure.** When no benchmark is concerned by the changes, `bw` says so, compiles nothing and exits with `0`:
+
+```console
+$ bw compare
+Nothing to measure: no benchmark reaches the changed code.
+Changed code not covered (approximation): panier.Export
+```
+
+### Compiler decisions and profiles
 
 `bw compiler [base] [head]` takes the same versions and shows the compiler decisions (escape analysis, inlining) that changed between them:
 
@@ -68,7 +106,7 @@ strings.genSplit        33.3 %  71.4 %  +38.1 pts
 example.com/kv.ParseKV  66.7 %  28.6 %  -38.1 pts
 ```
 
-Each version is extracted into a temporary directory (`git worktree` for a commit, a copy for the current files). Your working directory is never modified, and temporary directories are always removed, even on error or Ctrl+C.
+### Options of `bw compare`
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -80,11 +118,44 @@ Each version is extracted into a temporary directory (`git worktree` for a commi
 | `-alpha` | `0.05` | significance level of the Mann-Whitney test |
 | `-threshold` | `5` | minimum change, in %, to report a regression or an improvement |
 | `-timeout` | `10m` | timeout of each benchmark run |
+| `-why` | `true` | look for the probable causes of regressions |
 | `-json` | `false` | write the report as JSON |
+| `-markdown` | `false` | write the report as Markdown, for a pull request comment |
 
-Verdicts: `regression` and `improvement` are significant changes of at least the threshold, `negligible` is significant but smaller, `~` is not significant, `?` could not be tested (see the `note` field in JSON).
+Verdicts: `regression` and `improvement` are significant changes of at least the threshold, `negligible` is significant but smaller, `~` is not significant, `?` could not be tested (see the `note` field in JSON), and `modified` means the benchmark itself changed.
 
 Exit codes: `0` no regression, `1` at least one regression (handy to fail a CI job), `2` invalid usage or error, `130` interrupted.
+
+## GitHub Action
+
+`bw` also runs in the CI of any Go repository and publishes its report as a pull request comment, updated at each push. There is no server to host. Add this workflow as `.github/workflows/benchwatch.yml`:
+
+```yaml
+name: benchwatch
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: malo-42/benchwatch@v0.2.0
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `count` | `"10"` | passed to `-count` |
+| `args` | `""` | extra options of `bw compare`, split on spaces (no quotes), like `-bench Parse -pkg ./internal/...` |
+| `token` | `${{ github.token }}` | the token that publishes the comment |
+
+The job fails when a regression is found, even if the comment could not be published. The report is also written to the job summary. CI machines are noisy: the report says so and advises trusting `allocs/op` first, because it depends almost only on the code. More details in [docs/github-action.md](docs/github-action.md).
 
 ## How it works
 
@@ -92,10 +163,11 @@ Exit codes: `0` no regression, `1` at least one regression (handy to fail a CI j
 | --- | --- |
 | `internal/workspace` | Resolves versions with Git and extracts them into temporary directories. |
 | `internal/bench` | Compiles test binaries once (`go test -c`), runs base and head alternately with a guaranteed timeout, parses the results and computes verdicts. |
-| `internal/explain` | Reads the escape analysis and inlining decisions of the compiler, and CPU and memory profiles, and finds what changed. |
+| `internal/explain` | Reads the escape analysis and inlining decisions of the compiler, CPU and memory profiles and the static call graph, finds what changed and ranks the probable causes. |
 | `internal/stats` | Medians, exact confidence intervals and an exact Mann-Whitney U test. Results match `benchstat` digit for digit. |
+| `internal/github` | A minimal GitHub REST client that creates or updates the single benchwatch comment of a pull request. |
 
-More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
+More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/explanations.md](docs/explanations.md), [docs/github-action.md](docs/github-action.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
 
 ## Development
 
