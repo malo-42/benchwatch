@@ -136,3 +136,14 @@ func TestErrorBodyIsLimited(t *testing.T) {
 		t.Errorf("err = %.100v… (%d bytes)", err, len(err.Error()))
 	}
 }
+
+func TestAPIError(t *testing.T) {
+	f, c := newFake(t, nil)
+	f.status = http.StatusNotFound
+	_, err := c.UpsertComment(t.Context(), "o/r", 7, "x")
+	apiErr, ok := errors.AsType[*APIError](err)
+	if !ok || apiErr.Status != http.StatusNotFound || apiErr.Method != http.MethodGet ||
+		apiErr.Route != "/repos/o/r/issues/7/comments" {
+		t.Fatalf("err = %#v", err)
+	}
+}

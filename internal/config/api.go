@@ -18,6 +18,7 @@ type API struct {
 	RateBurst  int           // BENCHWATCH_RATE_BURST: requests a client may send at once, 1 to 100000; default 40
 	TrustProxy bool          // BENCHWATCH_TRUST_PROXY: take the client address from X-Forwarded-For; default false
 	Grace      time.Duration // BENCHWATCH_SHUTDOWN_GRACE: time given to running requests on SIGTERM; default 30s
+	GitHub     GitHub        // the GitHub App: webhooks and sign-in
 }
 
 // LoadAPI reads the configuration of the API with getenv, like LoadWorker.
@@ -32,6 +33,7 @@ func LoadAPI(getenv func(string) string) (API, error) {
 		RateBurst:  int(r.integer("BENCHWATCH_RATE_BURST", 40, 1, 100000)),
 		TrustProxy: r.boolean("BENCHWATCH_TRUST_PROXY", false),
 		Grace:      r.duration("BENCHWATCH_SHUTDOWN_GRACE", 30*time.Second),
+		GitHub:     r.github(true),
 	}
 	if u, err := url.Parse(a.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {

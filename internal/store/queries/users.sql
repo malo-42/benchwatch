@@ -54,3 +54,8 @@ LIMIT @max_rows;
 SELECT sqlc.embed(repositories), repository_access.permission
 FROM repositories JOIN repository_access ON repository_access.repository_id = repositories.id
 WHERE repository_access.user_id = @user_id AND repositories.id = @repository_id;
+
+-- name: DeleteUserAccess :execrows
+-- DeleteUserAccess removes every repository access of the user, before a
+-- sign-in writes them again.
+DELETE FROM repository_access WHERE user_id = @user_id;

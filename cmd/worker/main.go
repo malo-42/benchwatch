@@ -3,7 +3,10 @@
 // explains, and stores the results.
 //
 // Configuration comes from environment variables (see internal/config):
-// DATABASE_URL is required. SIGTERM or Ctrl+C stops it gracefully.
+// DATABASE_URL is required. With a GitHub App, it publishes a check run
+// for each run and a comment on each pull request, and fetches private
+// repositories with a token of the App. SIGTERM or Ctrl+C stops it
+// gracefully.
 package main
 
 import (
@@ -15,13 +18,20 @@ import (
 	"os/signal"
 	"syscall"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/malo-42/benchwatch/internal/bench"
 	"github.com/malo-42/benchwatch/internal/config"
 	"github.com/malo-42/benchwatch/internal/explain"
+	"github.com/malo-42/benchwatch/internal/github"
 	"github.com/malo-42/benchwatch/internal/queue"
 	"github.com/malo-42/benchwatch/internal/sandbox"
 	"github.com/malo-42/benchwatch/internal/store"
 )
+
+// githubWorkers is the number of jobs that talk to GitHub at the same
+// time.
+const githubWorkers = 2
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -82,7 +92,23 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 		Timeout:     cfg.Timeout,
 		Logger:      log,
 	}
-	pool := &queue.Pool{
+	var app *github.App
+	if cfg.GitHub.Enabled() {
+		app = &github.App{ClientID: cfg.GitHub.ClientID, Key: cfg.GitHub.PrivateKey, BaseURL: cfg.GitHub.APIURL}
+	}
+	if cfg.GitAuth() {
+		m.GitEnv = appGitEnv(app, cfg.GitHub.WebURL)
+	}
+	publisher := &Publisher{Store: st, Logger: log}
+	if app != nil {
+		publisher.Installation = app.Installation
+	} else {
+		log.Info("no GitHub App: check runs and comments are not published")
+	}
+
+	// Two pools: the measurements, one at a time by default for stable
+	// numbers, and the calls to GitHub, which must not wait behind them.
+	pools := []*queue.Pool{{
 		Queue:   queue.New(st.Queries, cfg.ID),
 		DB:      st.Pool(),
 		Kinds:   []string{queue.KindMeasure},
@@ -90,8 +116,20 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 		Workers: cfg.Workers,
 		Grace:   cfg.Grace,
 		Logger:  log,
+	}, {
+		Queue:   queue.New(st.Queries, cfg.ID),
+		DB:      st.Pool(),
+		Kinds:   []string{queue.KindPublish, queue.KindApprove},
+		Handler: publisher.Handle,
+		Workers: githubWorkers,
+		Grace:   cfg.Grace,
+		Logger:  log,
+	}}
+	g, gctx := errgroup.WithContext(ctx)
+	for _, pool := range pools {
+		g.Go(func() error { return pool.Run(gctx) })
 	}
-	if err := pool.Run(ctx); err != nil {
+	if err := g.Wait(); err != nil {
 		return fail("pool", err)
 	}
 	return 0

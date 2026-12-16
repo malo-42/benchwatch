@@ -1,0 +1,17 @@
+{
+  "action": "created",
+  "installation": {
+    "id": 5150,
+    "account": {"login": "acme", "id": 1001, "type": "Organization"},
+    "repository_selection": "selected",
+    "app_id": 123456,
+    "permissions": {"checks": "write", "contents": "read", "metadata": "read", "pull_requests": "write"},
+    "events": ["pull_request", "push"]
+  },
+  "repositories": [
+    {"id": 7, "node_id": "R_kgDOAbc", "name": "parser", "full_name": "acme/parser", "private": false},
+    {"id": 8, "node_id": "R_kgDOAbd", "name": "router", "full_name": "acme/router", "private": true}
+  ],
+  "requester": null,
+  "sender": {"login": "octocat", "id": 583231}
+}

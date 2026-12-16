@@ -9,6 +9,50 @@ import (
 	"context"
 )
 
+const addInstalledRepository = `-- name: AddInstalledRepository :one
+INSERT INTO repositories (github_id, owner, name, installation_id)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (github_id) DO UPDATE
+SET owner = excluded.owner,
+    name = excluded.name,
+    installation_id = excluded.installation_id,
+    updated_at = now()
+RETURNING id, github_id, owner, name, installation_id, default_branch, settings, created_at, updated_at
+`
+
+type AddInstalledRepositoryParams struct {
+	GitHubID       int64  `json:"github_id"`
+	Owner          string `json:"owner"`
+	Name           string `json:"name"`
+	InstallationID int64  `json:"installation_id"`
+}
+
+// AddInstalledRepository creates or updates a repository that an
+// installation of the App reaches. Installation events do not tell the
+// default branch: a new repository gets main, a known one keeps its own,
+// until a push or a pull request event tells it.
+func (q *Queries) AddInstalledRepository(ctx context.Context, arg AddInstalledRepositoryParams) (Repository, error) {
+	row := q.db.QueryRow(ctx, addInstalledRepository,
+		arg.GitHubID,
+		arg.Owner,
+		arg.Name,
+		arg.InstallationID,
+	)
+	var i Repository
+	err := row.Scan(
+		&i.ID,
+		&i.GitHubID,
+		&i.Owner,
+		&i.Name,
+		&i.InstallationID,
+		&i.DefaultBranch,
+		&i.Settings,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deleteRepositoriesOfInstallation = `-- name: DeleteRepositoriesOfInstallation :execrows
 DELETE FROM repositories WHERE installation_id = $1
 `
@@ -17,6 +61,20 @@ DELETE FROM repositories WHERE installation_id = $1
 // installation, with all their runs.
 func (q *Queries) DeleteRepositoriesOfInstallation(ctx context.Context, installationID int64) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteRepositoriesOfInstallation, installationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteRepositoryByGitHubID = `-- name: DeleteRepositoryByGitHubID :execrows
+DELETE FROM repositories WHERE github_id = $1
+`
+
+// DeleteRepositoryByGitHubID removes a repository that the App can no
+// longer reach, with all its runs.
+func (q *Queries) DeleteRepositoryByGitHubID(ctx context.Context, githubID int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRepositoryByGitHubID, githubID)
 	if err != nil {
 		return 0, err
 	}
@@ -99,6 +157,40 @@ SELECT id, github_id, owner, name, installation_id, default_branch, settings, cr
 
 func (q *Queries) ListRepositories(ctx context.Context) ([]Repository, error) {
 	rows, err := q.db.Query(ctx, listRepositories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Repository{}
+	for rows.Next() {
+		var i Repository
+		if err := rows.Scan(
+			&i.ID,
+			&i.GitHubID,
+			&i.Owner,
+			&i.Name,
+			&i.InstallationID,
+			&i.DefaultBranch,
+			&i.Settings,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRepositoriesByGitHubIDs = `-- name: ListRepositoriesByGitHubIDs :many
+SELECT id, github_id, owner, name, installation_id, default_branch, settings, created_at, updated_at FROM repositories WHERE github_id = ANY ($1::bigint[]) ORDER BY id
+`
+
+func (q *Queries) ListRepositoriesByGitHubIDs(ctx context.Context, githubIds []int64) ([]Repository, error) {
+	rows, err := q.db.Query(ctx, listRepositoriesByGitHubIDs, githubIds)
 	if err != nil {
 		return nil, err
 	}

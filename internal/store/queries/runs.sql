@@ -7,9 +7,12 @@ RETURNING *;
 SELECT * FROM runs WHERE id = @id;
 
 -- name: StartRun :one
--- StartRun moves a queued run to running. No row: the run is not queued.
+-- StartRun moves a queued run to running. base_sha, if given, replaces the
+-- base: the merge base that the worker found. No row: the run is not
+-- queued.
 UPDATE runs
-SET status = 'running', started_at = now(), go_version = @go_version
+SET status = 'running', started_at = now(), go_version = @go_version,
+    base_sha = coalesce(sqlc.narg(base_sha), base_sha)
 WHERE id = @id AND status = 'queued'
 RETURNING *;
 
@@ -45,3 +48,45 @@ RETURNING *;
 INSERT INTO runs (repository_id, commit_sha, status, go_version, started_at, finished_at)
 VALUES (@repository_id, @commit_sha, 'done', @go_version, @started_at, now())
 RETURNING *;
+
+-- name: CreateWaitingRun :one
+-- CreateWaitingRun creates a run that waits for a maintainer's approval.
+INSERT INTO runs (repository_id, commit_sha, base_sha, pr_number, status)
+VALUES (@repository_id, @commit_sha, @base_sha, @pr_number, 'waiting')
+RETURNING *;
+
+-- name: ApproveRun :one
+-- ApproveRun puts a waiting run in the queue. No row: the run is not
+-- waiting.
+UPDATE runs SET status = 'queued'
+WHERE id = @id AND status = 'waiting'
+RETURNING *;
+
+-- name: FindRun :one
+-- FindRun returns the latest run of the commit for the pull request, or
+-- outside of any pull request when pr_number is NULL, that may still
+-- give results: not failed nor cancelled.
+SELECT * FROM runs
+WHERE repository_id = @repository_id AND commit_sha = @commit_sha
+  AND pr_number IS NOT DISTINCT FROM sqlc.narg(pr_number)::integer
+  AND status NOT IN ('failed', 'cancelled')
+ORDER BY id DESC
+LIMIT 1;
+
+-- name: CancelRuns :many
+-- CancelRuns cancels the runs of a pull request that have not started,
+-- except the run keep (0 cancels them all), and returns their IDs.
+UPDATE runs
+SET status = 'cancelled', error = @reason, finished_at = now()
+WHERE repository_id = @repository_id AND pr_number = @pr_number
+  AND status IN ('waiting', 'queued') AND id <> @keep
+RETURNING id;
+
+-- name: HasNewerDoneRun :one
+-- HasNewerDoneRun reports whether a newer run of the same pull request is
+-- done: its results replace those of the run.
+SELECT EXISTS (
+    SELECT 1 FROM runs newer
+    WHERE newer.repository_id = @repository_id AND newer.pr_number = @pr_number
+      AND newer.status = 'done' AND newer.id > @id
+);

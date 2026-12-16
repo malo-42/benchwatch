@@ -313,6 +313,9 @@ func TestCreateRun(t *testing.T) {
 	if err := json.Unmarshal(payload, &p); err != nil || p.RunID != run.ID {
 		t.Errorf("job payload %s", payload)
 	}
+	if got := jobsOf(t, f.st, queue.KindPublish); len(got) != 1 || got[0] != fmt.Sprintf(`{"run_id": %d}`, run.ID) {
+		t.Errorf("publish jobs %q", got)
+	}
 
 	e := errorOf(t, f.call(f.alice, "POST", target, "application/json", `{"commit_sha": "main", "base_sha": "abc"}`), http.StatusUnprocessableEntity, CodeInvalid)
 	if len(e.Details) != 2 {
