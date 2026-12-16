@@ -60,10 +60,10 @@ func TestDecodeJSON(t *testing.T) {
 }
 
 func TestCursor(t *testing.T) {
-	want := historyCursor{FinishedAt: time.Date(2026, 12, 16, 9, 30, 0, 123456000, time.UTC), RunID: 42}
+	want := historyCursor{At: time.Date(2026, 12, 16, 9, 30, 0, 123456000, time.UTC), RunID: 42}
 	r := httptest.NewRequestWithContext(t.Context(), "GET", "/?cursor="+encodeCursor(want), nil)
 	var got historyCursor
-	if ok, err := decodeCursor(r, &got); !ok || err != nil || !got.FinishedAt.Equal(want.FinishedAt) || got.RunID != 42 {
+	if ok, err := decodeCursor(r, &got); !ok || err != nil || !got.At.Equal(want.At) || got.RunID != 42 {
 		t.Errorf("round trip: %+v %v %v", got, ok, err)
 	}
 	if ok, err := decodeCursor(httptest.NewRequestWithContext(t.Context(), "GET", "/", nil), &got); ok || err != nil {

@@ -11,49 +11,59 @@ import (
 )
 
 const benchmarkHistory = `-- name: BenchmarkHistory :many
-SELECT r.id AS run_id, r.commit_sha, r.finished_at::timestamptz AS measured_at,
+WITH points AS (
+    SELECT DISTINCT ON (r.commit_sha)
+           r.id, r.commit_sha, r.committed_at, r.finished_at, coalesce(r.committed_at, r.finished_at) AS at
+    FROM runs r
+    WHERE r.repository_id = $6 AND r.status = 'done' AND r.pr_number IS NULL
+      AND EXISTS (SELECT 1 FROM samples s WHERE s.run_id = r.id AND s.package = $1 AND s.benchmark = $2)
+    ORDER BY r.commit_sha, r.finished_at DESC, r.id DESC
+)
+SELECT p.id AS run_id, p.commit_sha, p.committed_at, p.finished_at::timestamptz AS measured_at, p.at::timestamptz AS sorted_at,
        array_agg(s.ns_per_op ORDER BY s.iteration)::float8[] AS ns_per_op,
        array_agg(s.bytes_per_op ORDER BY s.iteration) FILTER (WHERE s.bytes_per_op IS NOT NULL)::float8[] AS bytes_per_op,
        array_agg(s.allocs_per_op ORDER BY s.iteration) FILTER (WHERE s.allocs_per_op IS NOT NULL)::float8[] AS allocs_per_op
-FROM runs r JOIN samples s ON s.run_id = r.id
-WHERE r.repository_id = $1 AND r.status = 'done' AND r.pr_number IS NULL
-  AND s.package = $2 AND s.benchmark = $3
-  AND ($4::timestamptz IS NULL
-       OR (r.finished_at, r.id) < ($4::timestamptz, $5::bigint))
-GROUP BY r.id, r.commit_sha, r.finished_at
-ORDER BY r.finished_at DESC, r.id DESC
-LIMIT $6
+FROM points p JOIN samples s ON s.run_id = p.id AND s.package = $1 AND s.benchmark = $2
+WHERE $3::timestamptz IS NULL
+   OR (p.at, p.id) < ($3::timestamptz, $4::bigint)
+GROUP BY p.id, p.commit_sha, p.committed_at, p.finished_at, p.at
+ORDER BY p.at DESC, p.id DESC
+LIMIT $5
 `
 
 type BenchmarkHistoryParams struct {
-	RepositoryID   int64      `json:"repository_id"`
-	Package        string     `json:"package"`
-	Benchmark      string     `json:"benchmark"`
-	BeforeFinished *time.Time `json:"before_finished"`
-	BeforeID       *int64     `json:"before_id"`
-	MaxRows        int32      `json:"max_rows"`
+	Package      string     `json:"package"`
+	Benchmark    string     `json:"benchmark"`
+	BeforeAt     *time.Time `json:"before_at"`
+	BeforeID     *int64     `json:"before_id"`
+	MaxRows      int32      `json:"max_rows"`
+	RepositoryID int64      `json:"repository_id"`
 }
 
 type BenchmarkHistoryRow struct {
-	RunID       int64     `json:"run_id"`
-	CommitSHA   string    `json:"commit_sha"`
-	MeasuredAt  time.Time `json:"measured_at"`
-	NsPerOp     []float64 `json:"ns_per_op"`
-	BytesPerOp  []float64 `json:"bytes_per_op"`
-	AllocsPerOp []float64 `json:"allocs_per_op"`
+	RunID       int64      `json:"run_id"`
+	CommitSHA   string     `json:"commit_sha"`
+	CommittedAt *time.Time `json:"committed_at"`
+	MeasuredAt  time.Time  `json:"measured_at"`
+	SortedAt    time.Time  `json:"sorted_at"`
+	NsPerOp     []float64  `json:"ns_per_op"`
+	BytesPerOp  []float64  `json:"bytes_per_op"`
+	AllocsPerOp []float64  `json:"allocs_per_op"`
 }
 
-// BenchmarkHistory returns the samples of a benchmark, one row per run,
-// newest first, before the cursor (before_finished, before_id) if it is
-// given.
+// BenchmarkHistory returns the samples of a benchmark, one row per commit:
+// its latest measurement. The rows follow the history of the code, newest
+// commit first, by the date of the commit, or of the measurement when the
+// date of the commit is unknown; before the cursor (before_at, before_id)
+// if it is given.
 func (q *Queries) BenchmarkHistory(ctx context.Context, arg BenchmarkHistoryParams) ([]BenchmarkHistoryRow, error) {
 	rows, err := q.db.Query(ctx, benchmarkHistory,
-		arg.RepositoryID,
 		arg.Package,
 		arg.Benchmark,
-		arg.BeforeFinished,
+		arg.BeforeAt,
 		arg.BeforeID,
 		arg.MaxRows,
+		arg.RepositoryID,
 	)
 	if err != nil {
 		return nil, err
@@ -65,7 +75,9 @@ func (q *Queries) BenchmarkHistory(ctx context.Context, arg BenchmarkHistoryPara
 		if err := rows.Scan(
 			&i.RunID,
 			&i.CommitSHA,
+			&i.CommittedAt,
 			&i.MeasuredAt,
+			&i.SortedAt,
 			&i.NsPerOp,
 			&i.BytesPerOp,
 			&i.AllocsPerOp,
@@ -119,30 +131,31 @@ const listBenchmarks = `-- name: ListBenchmarks :many
 
 WITH latest AS (
     SELECT DISTINCT ON (s.package, s.benchmark)
-           s.package, s.benchmark, r.id AS run_id, r.commit_sha, r.finished_at
+           s.package, s.benchmark, r.id AS run_id, r.commit_sha, r.committed_at, r.finished_at
     FROM samples s JOIN runs r ON r.id = s.run_id
     WHERE r.repository_id = $1 AND r.status = 'done' AND r.pr_number IS NULL
-    ORDER BY s.package, s.benchmark, r.finished_at DESC, r.id DESC
+    ORDER BY s.package, s.benchmark, coalesce(r.committed_at, r.finished_at) DESC, r.finished_at DESC, r.id DESC
 )
-SELECT l.package, l.benchmark, l.run_id, l.commit_sha, l.finished_at::timestamptz AS measured_at,
+SELECT l.package, l.benchmark, l.run_id, l.commit_sha, l.committed_at, l.finished_at::timestamptz AS measured_at,
        array_agg(s.ns_per_op ORDER BY s.iteration)::float8[] AS ns_per_op,
        array_agg(s.bytes_per_op ORDER BY s.iteration) FILTER (WHERE s.bytes_per_op IS NOT NULL)::float8[] AS bytes_per_op,
        array_agg(s.allocs_per_op ORDER BY s.iteration) FILTER (WHERE s.allocs_per_op IS NOT NULL)::float8[] AS allocs_per_op
 FROM latest l
 JOIN samples s ON s.run_id = l.run_id AND s.package = l.package AND s.benchmark = l.benchmark
-GROUP BY l.package, l.benchmark, l.run_id, l.commit_sha, l.finished_at
+GROUP BY l.package, l.benchmark, l.run_id, l.commit_sha, l.committed_at, l.finished_at
 ORDER BY l.package, l.benchmark
 `
 
 type ListBenchmarksRow struct {
-	Package     string    `json:"package"`
-	Benchmark   string    `json:"benchmark"`
-	RunID       int64     `json:"run_id"`
-	CommitSHA   string    `json:"commit_sha"`
-	MeasuredAt  time.Time `json:"measured_at"`
-	NsPerOp     []float64 `json:"ns_per_op"`
-	BytesPerOp  []float64 `json:"bytes_per_op"`
-	AllocsPerOp []float64 `json:"allocs_per_op"`
+	Package     string     `json:"package"`
+	Benchmark   string     `json:"benchmark"`
+	RunID       int64      `json:"run_id"`
+	CommitSHA   string     `json:"commit_sha"`
+	CommittedAt *time.Time `json:"committed_at"`
+	MeasuredAt  time.Time  `json:"measured_at"`
+	NsPerOp     []float64  `json:"ns_per_op"`
+	BytesPerOp  []float64  `json:"bytes_per_op"`
+	AllocsPerOp []float64  `json:"allocs_per_op"`
 }
 
 // The history of a repository is made of its finished runs that are not the
@@ -152,7 +165,7 @@ type ListBenchmarksRow struct {
 // the statistics of internal/stats. An array of a unit that was not measured
 // is NULL.
 // ListBenchmarks returns each benchmark of the repository with the samples
-// of its latest measurement.
+// of its latest measurement: the one of the most recent commit.
 func (q *Queries) ListBenchmarks(ctx context.Context, repositoryID int64) ([]ListBenchmarksRow, error) {
 	rows, err := q.db.Query(ctx, listBenchmarks, repositoryID)
 	if err != nil {
@@ -167,6 +180,7 @@ func (q *Queries) ListBenchmarks(ctx context.Context, repositoryID int64) ([]Lis
 			&i.Benchmark,
 			&i.RunID,
 			&i.CommitSHA,
+			&i.CommittedAt,
 			&i.MeasuredAt,
 			&i.NsPerOp,
 			&i.BytesPerOp,

@@ -709,7 +709,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of measurements, newest first",
+            "description": "A page of measurements, one per commit, newest commit first",
             "content": {
               "application/json": {
                 "schema": {
@@ -1510,6 +1510,7 @@
               "name",
               "run_id",
               "commit_sha",
+              "committed_at",
               "measured_at"
             ],
             "properties": {
@@ -1529,6 +1530,14 @@
                 "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
                 "description": "A full commit hash, SHA-1 or SHA-256."
               },
+              "committed_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The date of the commit (committer date); null when the worker could not read it."
+              },
               "measured_at": {
                 "type": "string",
                 "format": "date-time"
@@ -1536,7 +1545,7 @@
             }
           }
         ],
-        "description": "A benchmark with its latest measurement on the history of the repository."
+        "description": "A benchmark with its latest measurement on the history of the repository: the one of the most recent commit."
       },
       "BenchmarkPage": {
         "type": "object",
@@ -1571,6 +1580,7 @@
             "required": [
               "run_id",
               "commit_sha",
+              "committed_at",
               "measured_at"
             ],
             "properties": {
@@ -1583,19 +1593,28 @@
                 "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
                 "description": "A full commit hash, SHA-1 or SHA-256."
               },
+              "committed_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The date of the commit (committer date); null when the worker could not read it."
+              },
               "measured_at": {
                 "type": "string",
                 "format": "date-time"
               }
             }
           }
-        ]
+        ],
+        "description": "The latest measurement of one commit."
       },
       "History": {
         "allOf": [
           {
             "type": "object",
-            "description": "Measurements, newest first.",
+            "description": "One point per commit, newest commit first: by the date of the commit, or of the measurement when the date of the commit is unknown.",
             "required": [
               "items",
               "next_cursor"
