@@ -258,3 +258,55 @@ func TestPrepareUnknown(t *testing.T) {
 		t.Errorf("err = %v, want ErrUnknownRev", err)
 	}
 }
+
+func TestParseArgsPR(t *testing.T) {
+	base, head, err := ParseArgs([]string{"pr:7"})
+	if err != nil || base != "pr:7" || head != "pr:7" {
+		t.Errorf("ParseArgs(pr:7) = %q, %q, %v", base, head, err)
+	}
+	for _, args := range [][]string{{"pr:7", "main"}, {"main", "pr:7"}} {
+		_, _, err := ParseArgs(args)
+		if !errors.Is(err, ErrBadArgs) || !strings.Contains(err.Error(), `"pr:" is used alone`) {
+			t.Errorf("ParseArgs(%v): err = %v", args, err)
+		}
+	}
+}
+
+func TestExpandPRInvalid(t *testing.T) {
+	// No repository: ExpandPR must fail before running git.
+	dir := t.TempDir()
+	for _, spec := range []string{"pr:abc", "pr:0", "pr:-1", "pr:"} {
+		if _, _, err := ExpandPR(t.Context(), dir, spec, spec); !errors.Is(err, ErrBadPR) {
+			t.Errorf("ExpandPR(%q): err = %v, want ErrBadPR", spec, err)
+		}
+	}
+	base, head, err := ExpandPR(t.Context(), dir, "main", ".")
+	if err != nil || base != "main" || head != "." {
+		t.Errorf("ExpandPR(main, .) = %q, %q, %v", base, head, err)
+	}
+}
+
+func TestExpandPR(t *testing.T) {
+	origin := newRepo(t)
+	run(t, origin, "update-ref", "refs/pull/7/head", "br")
+	clone := filepath.Join(t.TempDir(), "clone")
+	run(t, t.TempDir(), "clone", "-q", origin, clone)
+
+	base, head, err := ExpandPR(t.Context(), clone, "pr:007", "pr:007")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base != "origin/HEAD...refs/bw/pr/7" || head != "refs/bw/pr/7" {
+		t.Errorf("ExpandPR = %q, %q", base, head)
+	}
+	if got, want := run(t, clone, "rev-parse", "refs/bw/pr/7"), run(t, origin, "rev-parse", "br"); got != want {
+		t.Errorf("refs/bw/pr/7 = %s, want %s", got, want)
+	}
+	if got, err := Resolve(t.Context(), clone, base); err != nil || got != run(t, origin, "rev-parse", "main") {
+		t.Errorf("Resolve(%q) = %s, %v; want the merge base", base, got, err)
+	}
+
+	if _, _, err := ExpandPR(t.Context(), clone, "pr:8", "pr:8"); err == nil {
+		t.Error("a missing pull request should fail")
+	}
+}
