@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `bw profile -bench <name> [base] [head]`: compares the CPU and allocation profiles of one benchmark between two versions.
+- `internal/explain`: `BenchPattern`, `RunProfile`, `LoadProfile` (flat and cum shares per function) and `DiffShares`, based on `github.com/google/pprof/profile`.
 - `bw compiler [base] [head]`: shows the escape analysis and inlining decisions that changed between two versions, as a table or JSON.
 - `internal/explain`: `CompilerLog` and `ReadDecisions` read the JSON log of the compiler (`-gcflags=-json`), `Funcs` attaches each decision to its function with `go/ast`, and `DiffBy`, a generic multiset diff, powers `DiffDecisions`.
 
