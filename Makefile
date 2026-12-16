@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean db dist down fmt images install lint sqlc test test-all test-db tidy up vet web web-check web-dev help
+.PHONY: build check clean db dist down fmt images install lint node-check sqlc test test-all test-db tidy up vet web web-check web-dev help
 
 # The version of make dist: the tag of the current commit by default.
 VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null)
@@ -59,11 +59,22 @@ up: ## Build and start PostgreSQL, the API and the worker with docker compose, a
 vet: ## Run go vet
 	go vet ./...
 
-# The dependencies of the dashboard, installed again when the lock file changes.
-web/node_modules/.package-lock.json: web/package.json web/package-lock.json
-	cd web && npm ci
+# The node and npm of the PATH must be those of Linux, not those of Windows
+# under WSL, and recent enough (scripts/check-node.sh).
+node-check:
+	@bash scripts/check-node.sh
 
-web: web/node_modules/.package-lock.json ## Build the dashboard into web/dist, from the sources and openapi.json (Node.js)
+# The dependencies of the dashboard, installed again when the lock file
+# changes. npm ci empties web/node_modules, then make writes the stamp:
+# dependencies installed by another npm, such as the npm of Windows, have
+# none, so they are installed again.
+WEB_DEPS = web/node_modules/.installed-by-make
+
+$(WEB_DEPS): web/package.json web/package-lock.json | node-check
+	cd web && npm ci
+	@touch $@
+
+web: $(WEB_DEPS) ## Build the dashboard into web/dist, from the sources and openapi.json (Node.js)
 	cd web && npm run gen && npm run build
 
 web-check: web ## Check the types and tests of the dashboard, and that web/dist is committed up to date
@@ -73,7 +84,7 @@ web-check: web ## Check the types and tests of the dashboard, and that web/dist 
 		echo 'web/dist or the API client of the dashboard changed: commit them'; exit 1; \
 	fi
 
-web-dev: web/node_modules/.package-lock.json ## Serve the dashboard with live reload on :5173, in front of the API on :8080
+web-dev: $(WEB_DEPS) ## Serve the dashboard with live reload on :5173, in front of the API on :8080
 	cd web && npm run dev
 
 help: ## Show this help

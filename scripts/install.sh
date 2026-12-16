@@ -14,7 +14,8 @@
 #                      or its go directive)
 #   GOLANGCI_LINT_VERSION, SQLC_VERSION
 #                      pinned tool versions (defaults below)
-#   GO_DOWNLOAD_URL    where Go archives are downloaded (default: https://go.dev/dl)
+#   GO_DOWNLOAD_URL    where Go archives and the JSON list of their checksums
+#                      are downloaded (default: https://go.dev/dl)
 set -euo pipefail
 
 GOLANGCI_LINT_VERSION=${GOLANGCI_LINT_VERSION:-2.16.0}
@@ -23,7 +24,6 @@ GO_DOWNLOAD_URL=${GO_DOWNLOAD_URL:-https://go.dev/dl}
 DOCKER_REPO_FILE=https://download.docker.com/linux/fedora/docker-ce.repo
 INSTALL_DOCKER=${INSTALL_DOCKER:-1}
 INSTALL_NODE=${INSTALL_NODE:-1}
-NODE_MIN_VERSION=22.12.0 # Vite 8 and Vitest 5
 DRY_RUN=${DRY_RUN:-0}
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -52,6 +52,18 @@ run() {
 	else
 		"$@"
 	fi
+}
+
+# go_sha256 prints the SHA-256 of the Go archive $1, read from the list of
+# every release that go.dev publishes in JSON: go.dev/dl serves no checksum
+# files. Without spaces, and with one line per field, the layout of the
+# JSON does not matter: in each file, "filename" comes before "sha256".
+go_sha256() {
+	fetch "$GO_DOWNLOAD_URL/?mode=json&include=all" "$tmp/go-releases.json"
+	tr -d ' \t\r\n' <"$tmp/go-releases.json" | sed 's/[,{}]/\n/g' | awk -v file="$1" '
+		$0 == "\"filename\":\"" file "\"" { found = 1; next }
+		found && sub(/^"sha256":"/, "") { sub(/"$/, ""); print; exit }
+	'
 }
 
 # version_ge reports whether version $1 is at least version $2.
@@ -135,9 +147,9 @@ else
 	if [ "$DRY_RUN" = 1 ]; then
 		run curl -fsSLO "$GO_DOWNLOAD_URL/$file"
 	else
+		sum=$(go_sha256 "$file")
+		[[ $sum =~ ^[0-9a-f]{64}$ ]] || die "no SHA-256 for $file in the list of $GO_DOWNLOAD_URL"
 		fetch "$GO_DOWNLOAD_URL/$file" "$tmp/$file"
-		fetch "$GO_DOWNLOAD_URL/$file.sha256" "$tmp/$file.sha256"
-		sum=$(tr -d '[:space:]' <"$tmp/$file.sha256")
 		printf '%s  %s\n' "$sum" "$tmp/$file" | sha256sum -c --status ||
 			die "checksum mismatch for $file: download it again"
 		ok "checksum verified ($sum)"
@@ -235,27 +247,24 @@ fi
 
 # Only the dashboard (web/) needs Node.js: make web and make web-check.
 # Its build is committed, so that building the Go binaries does not.
-say "Node.js $NODE_MIN_VERSION or newer"
-node_version() {
-	if command -v node >/dev/null; then
-		node --version 2>/dev/null | sed 's/^v//' || true
-	fi
-}
+# scripts/check-node.sh says whether the node and npm of the PATH can build
+# it: those of Linux, not those of Windows that WSL adds to the PATH, and
+# recent enough.
+say "Node.js and npm, for the dashboard"
 if [ "$INSTALL_NODE" = 0 ]; then
 	ok "skipped (INSTALL_NODE=0)"
+elif bash "$root/scripts/check-node.sh" 2>/dev/null; then
+	ok "Node.js $(node --version | sed 's/^v//') and npm $(npm --version 2>/dev/null) are installed"
 else
-	have=$(node_version)
-	if [ -n "$have" ] && version_ge "$have" "$NODE_MIN_VERSION" && command -v npm >/dev/null; then
-		ok "Node.js $have and npm $(npm --version 2>/dev/null) are installed"
-	else
-		need_dnf "Node.js"
-		ok "installing Node.js and npm${have:+ (Node.js $have is too old)}"
-		run "${sudo[@]}" dnf install -y nodejs
-		have=$(node_version)
-		if [ "$DRY_RUN" != 1 ] && { [ -z "$have" ] || ! version_ge "$have" "$NODE_MIN_VERSION" || ! command -v npm >/dev/null; }; then
-			warn "Node.js ${have:-is missing}${have:+ is too old}, or npm is missing: install the stream 24, with sudo dnf install nodejs24 nodejs24-npm"
-			notes+=("Install Node.js $NODE_MIN_VERSION or newer with npm (sudo dnf install nodejs24 nodejs24-npm), for make web and make web-check.")
-		fi
+	bash "$root/scripts/check-node.sh" 2>&1 | sed 's/^check-node: //; s/^/    /' || true
+	need_dnf "Node.js"
+	ok "installing the Node.js and npm of Fedora"
+	run "${sudo[@]}" dnf install -y nodejs npm
+	hash -r
+	if [ "$DRY_RUN" != 1 ] && ! problem=$(bash "$root/scripts/check-node.sh" 2>&1); then
+		warn "Node.js still cannot build the dashboard:"
+		printf '%s\n' "$problem" | sed 's/^check-node: //; s/^/      /' >&2
+		notes+=("Fix Node.js for make web and make web-check, as said above, then run make install again.")
 	fi
 fi
 

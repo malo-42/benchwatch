@@ -84,7 +84,7 @@ The files of `assets/` have a hash of their content in their name: browsers keep
 
 ## Working on it
 
-The commands need Node.js 22.12 or newer, which `make install` installs.
+The commands need Node.js 22.12 or newer, which `make install` installs. They check it first with [scripts/check-node.sh](../scripts/check-node.sh), which also refuses the `node` and `npm` of Windows: under WSL, the `PATH` ends with the folders of Windows, and the `npm` of a Node.js for Windows found there runs the scripts in CMD.EXE, which cannot read the files of WSL (`ENOENT ... 'C:\internal\httpapi\openapi.json'`). Install the Node.js of Fedora, which comes first in the `PATH`: `sudo dnf install nodejs npm`. `make web` installs the dependencies again when another `npm` installed them.
 
 ```sh
 make web        # npm ci when needed, regenerate the client, build web/dist

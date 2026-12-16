@@ -54,8 +54,11 @@ jobs:
     name: Known vulnerabilities
     runs-on: ubuntu-24.04
     steps:
+      # go-version-input is "stable" by default and wins over
+      # go-version-file: empty, the Go of go.mod is used.
       - uses: golang/govulncheck-action@v1
         with:
+          go-version-input: ""
           go-version-file: go.mod
 
   dashboard:
