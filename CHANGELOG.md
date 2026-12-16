@@ -5,9 +5,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
 ### Added
 
-- `internal/bench`: parse `go test -bench` output into typed results.
-- `internal/bench`: `Result.FullName` and `Samples`, to group results into one series per benchmark.
+- `bw compare [base] [head]`: compares the benchmarks of two versions of the code (commits, branches, tags, `A...B` merge bases, or the current files with `.`), measured alternately, with a table or JSON report and meaningful exit codes.
+- `bw version`.
+- `internal/workspace`: parses version specs, resolves them with Git, extracts them with `git worktree` or a copy of the working tree, and always cleans up.
+- `internal/bench`: `ListPackages`, `Alternate` (base and head runs interleaved to cancel drift) and `CompareResults` (one verdict per package, benchmark and unit).
 - `internal/bench`: `Compile` builds a test binary once with `go test -c`; `Run` runs it with a timeout, kills the whole process group on cancellation and parses its results.
+- `internal/bench`: parse `go test -bench` output into typed results, and group them into one series per benchmark.
 - `internal/stats`: median, exact confidence interval of the median, exact Mann-Whitney U test with ties, and `Compare`, formatted like `benchstat`.
+
+[Unreleased]: https://github.com/malo-42/benchwatch/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/malo-42/benchwatch/releases/tag/v0.1.0
