@@ -47,7 +47,7 @@ There is no build of `bw` for Windows: it stops the benchmarks with their proces
 
 ### When a job fails
 
-A job can fail for a reason outside the repository: GitHub Actions or a registry may be down, or refuse a pull (`unauthorized: incorrect username or password` from `registry-1.docker.io`, while the workflow never signs in to Docker Hub). Re-run the run of the tag: in **Actions**, open it, then **Re-run jobs**, **Re-run all jobs**, or with the GitHub CLI:
+A job can fail for a reason outside the repository, such as GitHub Actions or a registry that is down. The workflows already pull the images of Docker Hub from `mirror.gcr.io`, the copy that Google keeps of it, because Docker Hub can refuse the pulls of the runners (`unauthorized: incorrect username or password`, while the workflows never sign in to Docker Hub): BuildKit has `mirror.gcr.io` as a mirror of `docker.io`, and the CI runs [scripts/pull-from-mirror.sh](../scripts/pull-from-mirror.sh). Re-run the run of the tag: in **Actions**, open it, then **Re-run jobs**, **Re-run all jobs**, or with the GitHub CLI:
 
 ```sh
 gh run list --workflow release.yml --limit 3

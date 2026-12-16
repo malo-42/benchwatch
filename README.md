@@ -227,7 +227,7 @@ make test-all   # starts PostgreSQL, then go vet, golangci-lint, the dashboard c
 | `make dist` | builds the archives of `bw` and the notes of a release into `dist/` ([docs/release.md](docs/release.md)) |
 | `make help` | lists every target |
 
-GitHub Actions runs the same checks on every pull request, plus `govulncheck` and the whole service started with `docker compose up` ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+GitHub Actions runs the same checks on every pull request, plus `govulncheck` and the whole service started with `docker compose up` ([.github/workflows/ci.yml](.github/workflows/ci.yml)). It pulls the images of Docker Hub from `mirror.gcr.io`, which does not refuse the runners the way Docker Hub can ([scripts/pull-from-mirror.sh](scripts/pull-from-mirror.sh)).
 
 Tests that run `go`, `git` or Docker are skipped with `go test -short`. The Docker tests run when a daemon is reachable and are skipped otherwise; the first run pulls `golang:1.27.5`, which takes a while. Like a worker that starts, they remove every container of benchwatch on the machine: a job that the service of `make up` runs meanwhile is cut, then retried.
 

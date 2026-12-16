@@ -5,10 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-16
+
+Fixes for the setup of a development machine and for the GitHub workflows, which could not publish 1.0.0. The code of `bw`, the API and the worker does not change.
+
 ### Fixed
 
 - `make install` reads the SHA-256 of the Go archive from the JSON list of the Go releases (`go.dev/dl/?mode=json&include=all`). It asked go.dev for a `.sha256` file that it does not serve, so the check failed and Go was not installed.
 - Under WSL, `make web`, `make web-check` and `make web-dev` stop at once and say how to fix it when the `node` or `npm` found in the `PATH` is the one of Windows: its `npm` ran the scripts in CMD.EXE, which cannot read the files of WSL. `make install` installs the Node.js of Fedora in that case, and `make web` installs the dependencies again when another `npm` installed them (`scripts/check-node.sh`).
+- The CI and the Release workflow pull the images of Docker Hub (`golang`, `postgres`, BuildKit) from `mirror.gcr.io`, the copy that Google keeps of Docker Hub, with `scripts/pull-from-mirror.sh` and a mirror for BuildKit. Docker Hub refused the pulls of the GitHub runners (`unauthorized: incorrect username or password`), which failed the jobs Go, docker compose up and Image.
 - The CI checks the known vulnerabilities with the Go version of `go.mod`: the action used the latest stable Go, and only warned that it ignored `go-version-file`.
 
 ## [1.0.0] - 2026-12-16
@@ -109,7 +114,8 @@ The first stable version. Besides `bw`, benchwatch is now a service: a GitHub Ap
 - `internal/bench`: parse `go test -bench` output into typed results, and group them into one series per benchmark.
 - `internal/stats`: median, exact confidence interval of the median, exact Mann-Whitney U test with ties, and `Compare`, formatted like `benchstat`.
 
-[Unreleased]: https://github.com/malo-42/benchwatch/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/malo-42/benchwatch/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/malo-42/benchwatch/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/malo-42/benchwatch/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/malo-42/benchwatch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/malo-42/benchwatch/releases/tag/v0.1.0
