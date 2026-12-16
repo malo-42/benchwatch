@@ -56,6 +56,11 @@ type Worker struct {
 	// BENCHWATCH_PUBLIC_URL: the origin of the API, like https://bench.example.com;
 	// check runs and comments link to their run on the dashboard. Default none: no links.
 	PublicURL string
+	// BENCHWATCH_SANDBOX_USER: uid:gid that runs the commands of the
+	// containers, never root, like 65532:65532. Default: the user of the
+	// worker, which must then not be root itself. The worker gives its job
+	// and cache directories to this user, which needs root.
+	SandboxUser string
 }
 
 // LoadWorker reads the configuration of the worker with getenv (os.Getenv
@@ -87,6 +92,7 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		GitHub:   r.github(false),
 	}
 	w.AdminAddr = r.adminAddr("localhost:6061")
+	w.SandboxUser = r.sandboxUser()
 	w.PublicURL = r.publicURL("")
 	if !strings.Contains(w.GitURL, "{owner}") || !strings.Contains(w.GitURL, "{name}") {
 		r.bad("BENCHWATCH_GIT_URL", "must contain {owner} and {name}, not %q", w.GitURL)
@@ -126,6 +132,35 @@ func (r *reader) common() Common {
 		}
 	}
 	return c
+}
+
+// geteuid is os.Geteuid, replaced by the tests.
+var geteuid = os.Geteuid
+
+// sandboxUser reads BENCHWATCH_SANDBOX_USER: the untrusted code of the
+// containers never runs as root.
+func (r *reader) sandboxUser() string {
+	v := r.str("BENCHWATCH_SANDBOX_USER", "")
+	u, g, ok := strings.Cut(v, ":")
+	switch {
+	case v == "" && geteuid() == 0:
+		r.bad("BENCHWATCH_SANDBOX_USER", "is required when the worker runs as root: the containers must not run as root; set an unprivileged uid:gid like 65532:65532")
+	case v == "":
+	case !ok || !isID(u) || !isID(g):
+		r.bad("BENCHWATCH_SANDBOX_USER", "must be uid:gid with numbers, like 65532:65532, not %q", v)
+	case strings.TrimLeft(u, "0") == "":
+		r.bad("BENCHWATCH_SANDBOX_USER", "must not be root (uid 0), %q", v)
+	}
+	return v
+}
+
+// isID reports whether s is a user or group ID: 0 to 2^31-1.
+func isID(s string) bool {
+	if s == "" || strings.TrimLeft(s, "0123456789") != "" {
+		return false
+	}
+	_, err := strconv.ParseInt(s, 10, 32)
+	return err == nil
 }
 
 // adminAddr reads BENCHWATCH_ADMIN_ADDR: host:port, or off, which gives

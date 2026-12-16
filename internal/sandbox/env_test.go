@@ -93,4 +93,38 @@ func TestNewRejectsSpec(t *testing.T) {
 	if err == nil || errors.Is(err, ErrUnavailable) {
 		t.Errorf("New with a relative mount: err = %v, want a path error", err)
 	}
+	_, err = New(t.Context(), Spec{User: "nobody"})
+	if !errors.Is(err, ErrBadUser) {
+		t.Errorf("New with the user nobody: err = %v, want ErrBadUser", err)
+	}
+}
+
+func TestParseUser(t *testing.T) {
+	for _, tt := range []struct {
+		user     string
+		uid, gid int
+		ok       bool
+	}{
+		{"65532:65532", 65532, 65532, true},
+		{"1000:0", 1000, 0, true},
+		{"0:0", 0, 0, true},
+		{"2147483647:1", 2147483647, 1, true},
+		{"2147483648:1", 0, 0, false},
+		{"1000", 0, 0, false},
+		{"1000:", 0, 0, false},
+		{":1000", 0, 0, false},
+		{"-1:1000", 0, 0, false},
+		{"+1:1000", 0, 0, false},
+		{"nobody:nogroup", 0, 0, false},
+		{"1000:1000:1000", 0, 0, false},
+		{"", 0, 0, false},
+	} {
+		uid, gid, err := ParseUser(tt.user)
+		if tt.ok && (err != nil || uid != tt.uid || gid != tt.gid) {
+			t.Errorf("ParseUser(%q) = %d, %d, %v; want %d, %d", tt.user, uid, gid, err, tt.uid, tt.gid)
+		}
+		if !tt.ok && !errors.Is(err, ErrBadUser) {
+			t.Errorf("ParseUser(%q) = %d, %d, %v; want ErrBadUser", tt.user, uid, gid, err)
+		}
+	}
 }

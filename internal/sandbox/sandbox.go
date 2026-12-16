@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -87,11 +88,12 @@ type Limits struct {
 
 // Spec is what all the containers of a Docker have in common.
 type Spec struct {
-	Image   string   `json:"image"`        // empty: DefaultImage
-	Network bool     `json:"network"`      // true: bridge network; false: none
-	Mounts  []string `json:"mounts"`       // absolute host directories, mounted read-write at the same path
-	Env     []string `json:"env,omitzero"` // KEY=value variables of every command
-	Limits  Limits   `json:"limits"`       // the resources
+	Image   string   `json:"image"`         // empty: DefaultImage
+	Network bool     `json:"network"`       // true: bridge network; false: none
+	Mounts  []string `json:"mounts"`        // absolute host directories, mounted read-write at the same path
+	Env     []string `json:"env,omitzero"`  // KEY=value variables of every command
+	Limits  Limits   `json:"limits"`        // the resources
+	User    string   `json:"user,omitzero"` // uid:gid of the commands, numeric; empty: the user of this process
 }
 
 // Docker runs commands in disposable, isolated containers. Its Exec method
@@ -116,6 +118,11 @@ func New(ctx context.Context, spec Spec) (*Docker, error) {
 	for _, m := range spec.Mounts {
 		if !filepath.IsAbs(m) {
 			return nil, fmt.Errorf("sandbox: mount %q is not an absolute path", m)
+		}
+	}
+	if spec.User != "" {
+		if _, _, err := ParseUser(spec.User); err != nil {
+			return nil, err
 		}
 	}
 	if spec.Image == "" {
@@ -275,8 +282,9 @@ func (d *Docker) config(dir string, env []string, name string, args []string) *c
 		Cmd:        append([]string{name}, args...),
 		WorkingDir: dir,
 		Env:        append(append([]string{"HOME=/tmp"}, d.spec.Env...), env...),
-		// The current user, so that files created in the mounts are ours.
-		User:   strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
+		// The current user by default, so that files created in the
+		// mounts are ours.
+		User:   cmp.Or(d.spec.User, strconv.Itoa(os.Getuid())+":"+strconv.Itoa(os.Getgid())),
 		Labels: map[string]string{Label: "1"},
 	}
 }

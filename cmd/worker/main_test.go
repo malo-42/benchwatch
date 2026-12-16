@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,6 +110,12 @@ func TestDockerWorker(t *testing.T) {
 		"BENCHWATCH_SANDBOX_CPUSET": "0",
 		"BENCHWATCH_LOG_LEVEL":      "debug",
 	}
+	if os.Geteuid() == 0 {
+		// Like the image of the worker: the containers run as another
+		// user, who must be able to read the repository.
+		env["BENCHWATCH_SANDBOX_USER"] = "65532:65532"
+		chownAll(t, filepath.Join(cache, "repos"), 65532, 65532)
+	}
 	stderr := &syncBuffer{}
 	workerCtx, stop := context.WithCancel(ctx)
 	code := make(chan int, 1)
@@ -168,6 +175,20 @@ func TestDockerWorker(t *testing.T) {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("worker log has no %q", want)
 		}
+	}
+}
+
+// chownAll gives the tree of root to uid:gid.
+func chownAll(t *testing.T, root string, uid, gid int) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(path, uid, gid)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -3,10 +3,18 @@ package config
 import (
 	"errors"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+// TestMain runs the tests as an ordinary user, whoever runs them: a root
+// worker needs BENCHWATCH_SANDBOX_USER.
+func TestMain(m *testing.M) {
+	geteuid = func() int { return 1000 }
+	os.Exit(m.Run())
+}
 
 func env(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
@@ -138,5 +146,31 @@ func TestAdminAddr(t *testing.T) {
 	w, err := LoadWorker(env(map[string]string{"DATABASE_URL": "x", "BENCHWATCH_ADMIN_ADDR": "off"}))
 	if err != nil || w.AdminAddr != "" {
 		t.Errorf("worker with the admin server off: %q, %v", w.AdminAddr, err)
+	}
+}
+
+func TestSandboxUser(t *testing.T) {
+	load := func(user string) (Worker, error) {
+		return LoadWorker(env(map[string]string{"DATABASE_URL": "x", "BENCHWATCH_SANDBOX_USER": user}))
+	}
+	for _, user := range []string{"", "65532:65532", "1000:0", "10001:10001"} {
+		if w, err := load(user); err != nil || w.SandboxUser != user {
+			t.Errorf("BENCHWATCH_SANDBOX_USER=%q: %q, %v", user, w.SandboxUser, err)
+		}
+	}
+	for _, user := range []string{"0:0", "00:1000", "nobody", "1000", "1000:", "-5:5", "99999999999:1"} {
+		if _, err := load(user); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "BENCHWATCH_SANDBOX_USER") {
+			t.Errorf("BENCHWATCH_SANDBOX_USER=%q: err = %v, want it refused", user, err)
+		}
+	}
+
+	// A worker that runs as root must name another user.
+	geteuid = func() int { return 0 }
+	defer func() { geteuid = func() int { return 1000 } }()
+	if _, err := load(""); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "BENCHWATCH_SANDBOX_USER is required when the worker runs as root") {
+		t.Errorf("root without a sandbox user: err = %v", err)
+	}
+	if w, err := load("65532:65532"); err != nil || w.SandboxUser != "65532:65532" {
+		t.Errorf("root with a sandbox user: %q, %v", w.SandboxUser, err)
 	}
 }

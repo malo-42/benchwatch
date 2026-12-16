@@ -77,6 +77,12 @@ func TestDockerExec(t *testing.T) {
 		t.Errorf("ExitError = code %d, stderr %q; want code 3, stderr %q", exit.Code, exit.Stderr, "oops\n")
 	}
 
+	// Spec.User, whoever runs the test.
+	other := newDocker(t, Spec{User: "12345:23456"})
+	if out, err := other.Exec(t.Context(), "/tmp", nil, "sh", "-c", "id -u; id -g"); err != nil || string(out) != "12345\n23456\n" {
+		t.Errorf("id with Spec.User 12345:23456 = %q, %v", out, err)
+	}
+
 	out, err = d.Exec(t.Context(), "/", nil, "echo", "fine")
 	if err != nil || string(out) != "fine\n" {
 		t.Errorf("echo fine = %q, %v; want %q, nil", out, err, "fine\n")

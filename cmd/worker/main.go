@@ -11,7 +11,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -72,8 +71,12 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 			return fail("directories", err)
 		}
 	}
+	if err := giveTo(cfg.CacheDir, cfg.SandboxUser); err != nil {
+		return fail("directories", err)
+	}
 	limits := sandbox.Limits{CPUSet: cfg.CPUSet, MemoryBytes: cfg.MemoryMB << 20, Pids: cfg.Pids}
-	if err := startSandbox(ctx, cfg.Image, limits, log.Info); err != nil {
+	spec := sandbox.Spec{Image: cfg.Image, Limits: limits, User: cfg.SandboxUser}
+	if err := startSandbox(ctx, spec, cfg.WorkDir, cfg.CacheDir, log.Info); err != nil {
 		return fail("sandbox", err)
 	}
 
@@ -89,6 +92,7 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 		CacheDir:    cfg.CacheDir,
 		Image:       cfg.Image,
 		Limits:      limits,
+		User:        cfg.SandboxUser,
 		Timeout:     cfg.Timeout,
 		Logger:      log,
 	}
@@ -133,23 +137,4 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 		return fail("pool", err)
 	}
 	return 0
-}
-
-// startSandbox checks the sandbox settings and Docker, removes the
-// containers a killed worker left behind, and pulls the image if needed.
-func startSandbox(ctx context.Context, image string, limits sandbox.Limits, logf func(string, ...any)) (err error) {
-	d, err := sandbox.New(ctx, sandbox.Spec{Image: image, Limits: limits})
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, d.Close()) }()
-	n, err := d.Prune(ctx)
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		logf("orphan containers removed", "count", n)
-	}
-	logf("checking image", "image", image)
-	return d.EnsureImage(ctx)
 }
