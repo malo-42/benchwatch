@@ -24,7 +24,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | `cmd/bw` | Compares two versions of the code locally, with no server. | Git, the Go toolchain, the local filesystem | PostgreSQL, Docker, the HTTP API |
 | `cmd/api` | Receives webhooks, signs users in, serves the REST API, real-time events and the frontend. | PostgreSQL, the GitHub API for sign-in only | Docker, untrusted code |
-| `cmd/worker` | Takes jobs from the queue, measures, compares and explains. | PostgreSQL, Docker, the GitHub API | Incoming HTTP traffic |
+| `cmd/worker` | Takes jobs from the queue, measures, compares and explains. | PostgreSQL, Docker, the GitHub API | Incoming HTTP traffic, but for its private admin address |
 
 `cmd/api` and `cmd/worker` never call each other: they only talk through PostgreSQL.
 
@@ -43,6 +43,7 @@ flowchart LR
 | `internal/config` | Loads and validates the configuration. |
 | `internal/httpapi` | Serves the REST API, webhooks, real-time events and the dashboard. |
 | `web` | The dashboard, in TypeScript, and its build embedded with `go:embed`. |
+| `internal/admin` | Serves the metrics, profiles and health checks of the API and the worker on a private address. |
 
 Dependency rules, enforced by `depguard` in `.golangci.yml`:
 
@@ -116,6 +117,14 @@ That is why it only runs inside a disposable container with no network (`--netwo
 
 Pull requests from forks run only when their author is an owner, a member or a collaborator of the repository, or once a maintainer adds the label `benchwatch:run` ([details](github-app.md#pull-requests-from-forks)). Webhooks are refused without a valid HMAC signature. The worker fetches private repositories with a short-lived token, limited to one repository and to reading its contents, that never appears in a command line or a file.
 
+## Deployment and operations
+
+`docker compose up` runs PostgreSQL, the API and the worker on one machine, from images built by the [Dockerfile](../Dockerfile): distroless, the API as an unprivileged user. The worker creates the measurement containers with the Docker of the host, through its socket, and runs them as an unprivileged user ([ADR 0006](adr/0006-docker-de-l-hote.md)). Two profiles add Caddy, for HTTPS with a certificate from Let's Encrypt, and Prometheus, with alerts ([deploy.md](deploy.md)).
+
+Each binary serves a second HTTP server, its admin address, that users never reach: Prometheus metrics, `pprof` profiles, `/healthz` and `/readyz`. The API counts its requests by route, the worker its jobs by kind and outcome, and reports the queue as PostgreSQL sees it ([operations.md](operations.md)).
+
+GitHub Actions checks every push to `main` and every pull request: `go vet`, `golangci-lint`, `go test -race` against PostgreSQL, `govulncheck`, the checks of the dashboard, and the whole stack started with `docker compose up`. A tag `v1.2.3` publishes the images on ghcr.io and a GitHub release with the archives of `bw` ([release.md](release.md)).
+
 ## Decisions
 
 - [ADR 0001: PostgreSQL is the only channel between API and worker](adr/0001-postgresql-seul-canal.md)
@@ -123,3 +132,4 @@ Pull requests from forks run only when their author is an owner, a member or a c
 - [ADR 0003: The CLI comes first](adr/0003-cli-d-abord.md)
 - [ADR 0004: The worker publishes to GitHub through jobs](adr/0004-github-par-les-jobs.md)
 - [ADR 0005: Server-sent events, and a dashboard without a framework](adr/0005-sse-et-front-sans-framework.md)
+- [ADR 0006: The worker drives the Docker of its host](adr/0006-docker-de-l-hote.md)

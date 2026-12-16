@@ -118,8 +118,18 @@ Everything comes from environment variables, validated at startup: an invalid va
 | `BENCHWATCH_GITHUB_PRIVATE_KEY_FILE` or `BENCHWATCH_GITHUB_PRIVATE_KEY` | none | the private key of the App, required with the client ID ([github-app.md](github-app.md#configure-benchwatch)) |
 | `BENCHWATCH_GITHUB_API_URL`, `BENCHWATCH_GITHUB_URL` | `https://api.github.com`, `https://github.com` | the GitHub to talk to; the token is only sent when `BENCHWATCH_GIT_URL` points at `BENCHWATCH_GITHUB_URL` |
 | `BENCHWATCH_PUBLIC_URL` | none | the address of the dashboard, like `https://bench.example.com`; with it, each check run gets a **Details** link to its run, and the comment a link at the bottom |
+| `BENCHWATCH_SANDBOX_USER` | the user of the worker | `uid:gid` that runs the commands of the containers, like `65532:65532`, never `0`. Required when the worker runs as root; another user than the worker's needs root, which gives it the directories |
+| `BENCHWATCH_ADMIN_ADDR` | `localhost:6061` | the admin address: metrics, profiles and health checks ([operations.md](operations.md)); `off` turns it off |
 
-At startup the worker applies the migrations, removes the containers that a killed worker left behind, pulls the image if it is missing, then starts the pool.
+At startup the worker serves its admin address, applies the migrations, creates its directories and gives the cache to `BENCHWATCH_SANDBOX_USER`, removes the containers that a killed worker left behind, and pulls the image if it is missing. It removes every container of the sandbox on the Docker host, so run a single worker process per Docker host: `BENCHWATCH_WORKERS` sets how many jobs it runs at once. Then it runs a container that reads a file it wrote in the work directory and writes one in the cache: a worker that runs in a container stops there if Docker does not see its directories at the same paths ([deploy.md](deploy.md#the-worker-and-the-docker-of-the-host)). Only then does it start the pools, and report itself ready.
+
+The measured code never runs as root: the containers run as `BENCHWATCH_SANDBOX_USER`, by default the user of the worker, and this user owns the directory of each job. When the worker runs as root, as in its image, the variable is required: the image sets `65532:65532`, a user that owns nothing on the host.
+
+| Command | What it does |
+| --- | --- |
+| `worker` | runs the jobs until `SIGTERM` or Ctrl+C |
+| `worker -version` | prints the version, the commit and the Go version |
+| `worker -healthcheck` | asks the `/readyz` of the admin address of the worker that runs with the same environment, and exits with `0` if it is ready |
 
 ## Try it
 
@@ -129,6 +139,8 @@ Start PostgreSQL and the worker:
 make db
 DATABASE_URL='postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable' go run ./cmd/worker
 ```
+
+After `make up` ([deploy.md](deploy.md)), the worker of Docker Compose runs already: skip this step, and follow it with `docker compose logs -f worker`.
 
 In another terminal, register a repository and a run, then enqueue a job. Replace the hashes with two full commit hashes of the repository, the base first:
 
@@ -161,6 +173,6 @@ Press Ctrl+C while a job runs: the worker waits up to 30 seconds, gives the job 
 | `internal/github` | nothing | the App JWT and installation tokens, webhook signatures and payloads, check runs, OAuth with PKCE, against fake GitHub servers |
 | `cmd/worker` | PostgreSQL, Go, Git | the measure job with a local executor: a regression found and explained, a head that does not compile, the merge base, the token sent to git, cancelled runs, retries, invalid jobs |
 | `cmd/worker` | PostgreSQL | the publish and approve jobs against a fake GitHub: the life of a check run, the comment of a pull request, an older run, a failed comment, concurrent publications |
-| `cmd/worker` | PostgreSQL, Docker | the real binary entry point with real containers, from the queued job to the stored verdicts |
+| `cmd/worker` | PostgreSQL, Docker | the real binary entry point with real containers, from the queued job to the stored verdicts, the check of the mounts, `-healthcheck` and the metrics of the job |
 
 `make test-all` starts PostgreSQL and runs all of them; without `BENCHWATCH_TEST_DATABASE_URL` or Docker, those tests are skipped.

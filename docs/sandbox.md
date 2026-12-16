@@ -31,7 +31,7 @@ Every container gets this configuration, without exception:
 | `Memory`, `MemorySwap` | `Limits.MemoryBytes` for both (2 GiB by default) | Memory beyond the limit, and swap: a benchmark that swaps measures the disk. |
 | `PidsLimit` | `Limits.Pids` (512 by default) | Fork bombs. |
 | `CpusetCpus` | `Limits.CPUSet` | The other CPUs. |
-| `User` | the uid and gid of the current process | Root inside the container; files created in the mounts belong to the caller. |
+| `User` | `Spec.User`, `uid:gid` (`BENCHWATCH_SANDBOX_USER` for the worker), or else the uid and gid of the current process | Root inside the container; files created in the mounts belong to this user. |
 | `Env` | `HOME=/tmp`, then `Spec.Env`, then the command's env | A `HOME` on the read-only root. |
 
 The image is `golang:1.27.5` by default, the exact Go version of the project. Go does not always read the cpuset of its container, so the worker gives `GOMAXPROCS=<CPUCount(cpuset)>` to benchmarks; `CPUCount` counts the distinct CPUs of a `--cpuset-cpus` list (`0-3,6` gives 5).
@@ -66,7 +66,7 @@ The removal is scheduled as soon as `ContainerCreate` returns an ID, before anyt
 
 ## Tests
 
-`env_test.go` runs without Docker. The integration tests in `docker_test.go` start with `TestDocker` and run against the real daemon (`DOCKER_HOST` or `/var/run/docker.sock`); they are skipped with `-short` or when Docker cannot be reached, and pull the image if it is missing. They check the exit code and outputs, the isolation (no network, read-only root, bounded processes, no capabilities), a timeout that leaves no container behind, `Prune`, and a real benchmark compiled and run offline on one CPU.
+`env_test.go` runs without Docker. The integration tests in `docker_test.go` start with `TestDocker` and run against the real daemon (`DOCKER_HOST` or `/var/run/docker.sock`); they are skipped with `-short` or when Docker cannot be reached, and pull the image if it is missing. `Prune` removes the containers of every test on the machine, so the tests that run containers, here and in `cmd/worker`, take a file lock with `sandboxtest.Lock`: `go test ./...` runs them one package at a time. They check the exit code and outputs, the isolation (no network, read-only root, bounded processes, no capabilities), a timeout that leaves no container behind, `Prune`, and a real benchmark compiled and run offline on one CPU.
 
 ```sh
 docker pull golang:1.27.5

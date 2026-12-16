@@ -11,7 +11,9 @@ make db
 DATABASE_URL='postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable' go run ./cmd/api
 ```
 
-It applies the migrations, listens on `:8080` and stops gracefully on `SIGTERM` or Ctrl+C: it stops accepting connections, ends the event streams and gives the running requests `BENCHWATCH_SHUTDOWN_GRACE` to finish. Open <http://localhost:8080> for the dashboard.
+It applies the migrations, listens on `:8080` and stops gracefully on `SIGTERM` or Ctrl+C: it stops accepting connections, ends the event streams and gives the running requests `BENCHWATCH_SHUTDOWN_GRACE` to finish. Open <http://localhost:8080> for the dashboard. Its metrics, profiles and health checks are on another address, `localhost:6060` ([operations.md](operations.md)).
+
+With `-version`, it prints its version instead. With `-healthcheck`, it exits with `0` if the API that runs with the same environment is ready, `1` otherwise: the image checks its health this way.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -24,6 +26,7 @@ It applies the migrations, listens on `:8080` and stops gracefully on `SIGTERM` 
 | `BENCHWATCH_TRUST_PROXY` | `false` | behind a reverse proxy: the client address is the last one of `X-Forwarded-For` |
 | `BENCHWATCH_SHUTDOWN_GRACE` | `30s` | time given to running requests on `SIGTERM` |
 | `BENCHWATCH_LOG_LEVEL`, `BENCHWATCH_LOG_FORMAT` | `info`, `text` | like the worker |
+| `BENCHWATCH_ADMIN_ADDR` | `localhost:6060` | the admin address: metrics, profiles and health checks ([operations.md](operations.md)), never the address of the API; `off` turns it off |
 | `BENCHWATCH_GITHUB_CLIENT_ID`, `BENCHWATCH_GITHUB_CLIENT_SECRET`, `BENCHWATCH_GITHUB_WEBHOOK_SECRET` | none | the GitHub App, all three or none ([github-app.md](github-app.md#configure-benchwatch)); without them, webhooks and sign-in answer `503` |
 | `BENCHWATCH_GITHUB_API_URL`, `BENCHWATCH_GITHUB_URL` | `https://api.github.com`, `https://github.com` | the GitHub to talk to |
 
@@ -135,7 +138,7 @@ Every request is logged once it is answered, with `log/slog`:
 level=INFO msg=request method=GET path=/api/repos/1/runs route="GET /api/repos/{id}/runs" status=200 bytes=1203 duration=2.1ms request_id=… user=1
 ```
 
-`route` is the pattern of the route, which groups requests better than the path. Server errors are logged at `ERROR` with their cause, health checks at `DEBUG`.
+`route` is the pattern of the route, which groups requests better than the path. Server errors are logged at `ERROR` with their cause, health checks at `DEBUG`. The same `route` labels the metrics of the requests ([operations.md](operations.md#metrics)), and the images log JSON lines instead of text.
 
 ## Examples
 
