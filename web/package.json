@@ -1,0 +1,26 @@
+{
+  "name": "benchwatch-web",
+  "private": true,
+  "type": "module",
+  "description": "The dashboard of benchwatch, embedded in cmd/api.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite",
+    "gen": "openapi-typescript ../internal/httpapi/openapi.json --output src/schema.d.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}
