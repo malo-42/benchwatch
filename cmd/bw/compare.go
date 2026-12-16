@@ -2,13 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -69,20 +66,12 @@ func runCompare(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 
 	rep, err := compare(ctx, cfg, stderr)
-	if ctx.Err() != nil {
-		_, _ = fmt.Fprintln(stderr, "bw: interrupted")
-		return 130
-	}
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "bw: %v\n", err)
-		return 2
+	if code, failed := failure(ctx, err, stderr); failed {
+		return code
 	}
 
 	if cfg.json {
-		err = json.MarshalWrite(stdout, rep, jsontext.WithIndent("  "))
-		if err == nil {
-			_, err = fmt.Fprintln(stdout)
-		}
+		err = writeJSON(stdout, rep)
 	} else {
 		err = writeTable(stdout, rep.Rows)
 	}
@@ -146,60 +135,14 @@ func parseCompare(args []string, stderr io.Writer) (compareConfig, error) {
 // compare does the work of runCompare and removes everything it created
 // before returning.
 func compare(ctx context.Context, cfg compareConfig, stderr io.Writer) (rep report, err error) {
-	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(stderr, "bw: "+format+"\n", a...) }
+	logf := logger(stderr)
+	vs, cleanup, err := prepareVersions(ctx, cfg.base, cfg.head, logf)
+	if err != nil {
+		return rep, err
+	}
+	defer cleanup()
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		return rep, err
-	}
-	if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
-		return rep, err
-	}
-	root, err := workspace.Root(ctx, cwd)
-	if err != nil {
-		return rep, fmt.Errorf("not in a Git repository: %w", err)
-	}
-	if root, err = filepath.EvalSymlinks(root); err != nil {
-		return rep, err
-	}
-	sub, err := filepath.Rel(root, cwd)
-	if err != nil {
-		return rep, err
-	}
-
-	tmp, err := os.MkdirTemp("", "bw-")
-	if err != nil {
-		return rep, err
-	}
-	// Removals run even if ctx is cancelled, and after the work in any case.
-	clean := context.WithoutCancel(ctx)
-	defer func() {
-		if rmErr := os.RemoveAll(tmp); rmErr != nil {
-			logf("cleanup: %v", rmErr)
-		}
-	}()
-
-	base, err := workspace.Prepare(ctx, root, cfg.base, filepath.Join(tmp, "base"))
-	if err != nil {
-		return rep, err
-	}
-	defer func() {
-		if rmErr := workspace.Remove(clean, root, base); rmErr != nil {
-			logf("cleanup: %v", rmErr)
-		}
-	}()
-	head, err := workspace.Prepare(ctx, root, cfg.head, filepath.Join(tmp, "head"))
-	if err != nil {
-		return rep, err
-	}
-	defer func() {
-		if rmErr := workspace.Remove(clean, root, head); rmErr != nil {
-			logf("cleanup: %v", rmErr)
-		}
-	}()
-	logf("base %s, head %s", describe(base), describe(head))
-
-	baseMod, headMod := filepath.Join(base.Dir, sub), filepath.Join(head.Dir, sub)
+	baseMod, headMod := vs.moduleDirs()
 	basePkgs, err := bench.ListPackages(ctx, baseMod, cfg.pkg)
 	if err != nil {
 		return rep, err
@@ -216,11 +159,11 @@ func compare(ctx context.Context, cfg compareConfig, stderr io.Writer) (rep repo
 			continue
 		}
 		name := fmt.Sprintf("%03d.test", i)
-		b, err := bench.Compile(ctx, baseMod, pkg, filepath.Join(tmp, "bin", "base", name))
+		b, err := bench.Compile(ctx, baseMod, pkg, filepath.Join(vs.tmp, "bin", "base", name))
 		if err != nil {
 			return rep, err
 		}
-		h, err := bench.Compile(ctx, headMod, pkg, filepath.Join(tmp, "bin", "head", name))
+		h, err := bench.Compile(ctx, headMod, pkg, filepath.Join(vs.tmp, "bin", "head", name))
 		if err != nil {
 			return rep, err
 		}
@@ -239,16 +182,7 @@ func compare(ctx context.Context, cfg compareConfig, stderr io.Writer) (rep repo
 	if len(rows) == 0 {
 		return rep, errNoCommon
 	}
-	return report{Base: base, Head: head, Count: cfg.count, Rows: rows}, nil
-}
-
-// describe returns "HEAD (bc3134c)" for a commit, ". (working tree)" for the
-// current files.
-func describe(v workspace.Version) string {
-	if v.Commit == "" {
-		return v.Spec + " (working tree)"
-	}
-	return fmt.Sprintf("%s (%s)", v.Spec, v.Commit[:min(7, len(v.Commit))])
+	return report{Base: vs.base, Head: vs.head, Count: cfg.count, Rows: rows}, nil
 }
 
 // verdictOrder is the display order of the verdicts in the table.
