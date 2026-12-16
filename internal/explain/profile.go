@@ -51,13 +51,16 @@ func BenchPattern(name string) string {
 
 // RunProfile runs bin.Path in bin.Dir, with bench.Exec and the arguments,
 // in this order: -test.run=^$ -test.bench=<BenchPattern(name)>
-// -test.benchtime=<benchtime>, then for SampleCPU -test.cpuprofile=<out>,
-// and for SampleAllocs or SampleBytes -test.memprofile=<out>
-// -test.memprofilerate=1. Any other sampleType returns ErrNoSampleType
-// wrapped. out must be an absolute path.
+// -test.benchtime=<benchtime, "1s" if empty>, then for SampleCPU
+// -test.cpuprofile=<out>, and for SampleAllocs or SampleBytes
+// -test.memprofile=<out> -test.memprofilerate=1. Any other sampleType
+// returns ErrNoSampleType wrapped. out must be an absolute path.
 func RunProfile(ctx context.Context, bin bench.Binary, name, sampleType, benchtime, out string) error {
 	if !filepath.IsAbs(out) {
 		return fmt.Errorf("explain: profile path %q is not absolute", out)
+	}
+	if benchtime == "" {
+		benchtime = "1s"
 	}
 	args := []string{"-test.run=^$", "-test.bench=" + BenchPattern(name), "-test.benchtime=" + benchtime}
 	switch sampleType {
