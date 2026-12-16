@@ -12,11 +12,12 @@ import (
 	"testing"
 
 	"github.com/malo-42/benchwatch/internal/bench"
-	"github.com/malo-42/benchwatch/internal/workspace"
+	"github.com/malo-42/benchwatch/internal/explain"
 )
 
 func TestWriteTable(t *testing.T) {
 	rows := []bench.Row{
+		{Package: "example.com/kv", Name: "Sum-4", Unit: "ns/op", Base: 12, Head: 12, BaseRange: "1%", HeadRange: "1%", Delta: "~", P: 0.9, Verdict: bench.VerdictModified, Note: bench.NoteModified},
 		{Package: "example.com/kv", Name: "Join-4", Unit: "ns/op", Base: 85.47, Head: 87.48, BaseRange: "8%", HeadRange: "6%", Delta: "~", P: 0.28, Verdict: bench.VerdictSame},
 		{Package: "example.com/kv", Name: "Odd-4", Unit: "ns/op", BaseRange: "?", HeadRange: "?", Delta: "?", Verdict: bench.VerdictUnknown, Note: "base: stats: fewer than 4 measurements"},
 		{Package: "example.com/kv", Name: "ParseKV-4", Unit: "allocs/op", Base: 3, Head: 11, BaseRange: "0%", HeadRange: "0%", Delta: "+266.67%", P: 0.000011, Verdict: bench.VerdictRegression},
@@ -32,8 +33,9 @@ regression  kv       ParseKV-4  allocs/op  3 ± 0%      11 ± 0%     +266.67%  0
 negligible  kv       Tiny-4     ns/op      10 ± 1%     10.2 ± 1%   +2.00%    0.010
 ~           kv       Join-4     ns/op      85.47 ± 8%  87.48 ± 6%  ~         0.280
 ?           kv       Odd-4      ns/op      0 ± ?       0 ± ?       ?         -
+modified    kv       Sum-4      ns/op      12 ± 1%     12 ± 1%     ~         0.900
 
-regressions 1 · improvements 0 · negligible 1 · unchanged 1 · uncertain 1
+regressions 1 · improvements 0 · negligible 1 · unchanged 1 · uncertain 1 · modified 1
 `
 	if buf.String() != want {
 		t.Errorf("table =\n%s\nwant\n%s", buf.String(), want)
@@ -118,6 +120,32 @@ func demoRepo(t *testing.T) (repo, tmp string) {
 	return repo, tmp
 }
 
+// editSum replaces the body of Sum in the working tree of the demo repository.
+func editSum(t *testing.T, body string) {
+	t.Helper()
+	src := "package fixture\n\nvar keep []int\n\n// Sum returns the sum of xs.\nfunc Sum(xs []int) int {\n" + body + "\n}\n"
+	if err := os.WriteFile("sum.go", []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// slowerSum allocates a copy of xs on each call: allocs/op goes from 0 to 1.
+const slowerSum = `	cp := make([]int, len(xs))
+	copy(cp, xs)
+	keep = cp
+	total := 0
+	for _, x := range cp {
+		total += x
+	}
+	return total`
+
+// sameSum is the original algorithm, written differently.
+const sameSum = `	total := 0
+	for i := range xs {
+		total += xs[i]
+	}
+	return total`
+
 func assertClean(t *testing.T, repo, tmp string) {
 	t.Helper()
 	entries, err := os.ReadDir(tmp)
@@ -140,6 +168,7 @@ func assertClean(t *testing.T, repo, tmp string) {
 
 func TestCompareEndToEnd(t *testing.T) {
 	repo, tmp := demoRepo(t)
+	editSum(t, sameSum)
 	var stdout, stderr bytes.Buffer
 	code := run(t.Context(), []string{"compare", "-count", "4", "-benchtime", "100x", "-bench", "Sum"}, &stdout, &stderr)
 	t.Logf("stderr:\n%s", stderr.String())
@@ -157,24 +186,77 @@ func TestCompareEndToEnd(t *testing.T) {
 	assertClean(t, repo, tmp)
 }
 
-func TestCompareJSON(t *testing.T) {
+func TestCompareJSONWhy(t *testing.T) {
 	repo, tmp := demoRepo(t)
+	editSum(t, slowerSum)
 	var stdout, stderr bytes.Buffer
-	code := run(t.Context(), []string{"compare", "-json", "-count", "4", "-benchtime", "10x", "-bench", "Sum", "HEAD", "HEAD"}, &stdout, &stderr)
-	if code != 0 && code != 1 {
-		t.Fatalf("code = %d, stderr:\n%s", code, stderr.String())
+	code := run(t.Context(), []string{"compare", "-json", "-count", "4", "-benchtime", "100x", "-bench", "Sum"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("code = %d, want 1 (allocs/op regression), stderr:\n%s", code, stderr.String())
 	}
-	var rep struct {
-		Base  workspace.Version `json:"base"`
-		Head  workspace.Version `json:"head"`
-		Count int               `json:"count"`
-		Rows  []bench.Row       `json:"rows"`
-	}
+	var rep report
 	if err := json.Unmarshal(stdout.Bytes(), &rep, json.RejectUnknownMembers(true)); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, stdout.String())
 	}
-	if rep.Count != 4 || rep.Base.Spec != "HEAD" || rep.Base.Commit == "" || len(rep.Rows) != 3 {
+	if rep.Count != 4 || rep.Base.Spec != "HEAD" || rep.Base.Commit == "" || rep.Head.Spec != "." || len(rep.Rows) != 3 || rep.Nothing {
 		t.Errorf("report = %+v", rep)
+	}
+	var allocs *explanation
+	for i, e := range rep.Why {
+		if e.Unit == "allocs/op" {
+			allocs = &rep.Why[i]
+		}
+	}
+	if allocs == nil || len(allocs.Findings) == 0 {
+		t.Fatalf("why = %+v, want causes for allocs/op", rep.Why)
+	}
+	var sawCompiler, sawProfile bool
+	for _, f := range allocs.Findings {
+		switch {
+		case f.Kind == explain.FindingCompiler && f.Func == "Sum" && f.File == "sum.go" && strings.Contains(f.Detail, "escapes to heap"):
+			sawCompiler = true
+		case f.Kind == explain.FindingProfile && f.Func == "example.com/fixture.Sum":
+			sawProfile = true
+		}
+	}
+	if !sawCompiler || !sawProfile {
+		t.Errorf("findings = %+v, want the escape in Sum and its profile share", allocs.Findings)
+	}
+	assertClean(t, repo, tmp)
+}
+
+func TestCompareNothingToMeasure(t *testing.T) {
+	repo, tmp := demoRepo(t)
+	extra := "package fixture\n\n// Mul is reached by no benchmark.\nfunc Mul(a, b int) int { return a * b }\n"
+	if err := os.WriteFile("mul.go", []byte(extra), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), []string{"compare", "-count", "4"}, &stdout, &stderr)
+	want := textNothing + "\n" + textUncovered + "fixture.Mul\n"
+	if code != 0 || stdout.String() != want {
+		t.Errorf("code %d, stdout %q; want 0, %q\nstderr:\n%s", code, stdout.String(), want, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "compiled") {
+		t.Error("nothing should be compiled")
+	}
+	assertClean(t, repo, tmp)
+}
+
+func TestCompareModifiedBenchmark(t *testing.T) {
+	repo, tmp := demoRepo(t)
+	src, err := os.ReadFile("sum_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(src), "\t\tSum(xs)", "\t\t_ = Sum(xs)", 1)
+	if err := os.WriteFile("sum_test.go", []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), []string{"compare", "-count", "4", "-benchtime", "100x", "-bench", "Sum"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "· modified 3\n") {
+		t.Errorf("code %d, stdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
 	}
 	assertClean(t, repo, tmp)
 }
@@ -193,6 +275,7 @@ func TestCompareCancelled(t *testing.T) {
 
 func TestCompareNoCommon(t *testing.T) {
 	repo, tmp := demoRepo(t)
+	editSum(t, sameSum)
 	var stdout, stderr bytes.Buffer
 	code := run(t.Context(), []string{"compare", "-count", "4", "-bench", "NoSuchBenchmark"}, &stdout, &stderr)
 	if code != 2 || !strings.HasSuffix(stderr.String(), "bw: no common benchmark between the two versions\n") {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/malo-42/benchwatch/internal/workspace"
 )
@@ -25,10 +26,11 @@ func (v *versions) moduleDirs() (base, head string) {
 }
 
 // prepareVersions finds the repository root and the current subdirectory,
-// creates a directory os.MkdirTemp("", "bw-") and prepares base then head in
-// it (subdirectories base and head). The returned cleanup removes the
-// versions then the temporary directory, even if ctx is cancelled; on error,
-// everything already created is removed before returning.
+// expands pr:N (ExpandPR), creates a directory os.MkdirTemp("", "bw-") and
+// prepares base then head in it (subdirectories base and head). The
+// returned cleanup removes the versions then the temporary directory, even
+// if ctx is cancelled; on error, everything already created is removed
+// before returning.
 func prepareVersions(ctx context.Context, baseSpec, headSpec string, logf func(string, ...any)) (vs *versions, cleanup func(), err error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -46,6 +48,9 @@ func prepareVersions(ctx context.Context, baseSpec, headSpec string, logf func(s
 	}
 	sub, err := filepath.Rel(root, cwd)
 	if err != nil {
+		return nil, nil, err
+	}
+	if baseSpec, headSpec, err = workspace.ExpandPR(ctx, root, baseSpec, headSpec); err != nil {
 		return nil, nil, err
 	}
 
@@ -93,13 +98,23 @@ func prepareVersions(ctx context.Context, baseSpec, headSpec string, logf func(s
 	return vs, cleanup, nil
 }
 
+// fullHash matches a full commit hash, SHA-1 or SHA-256.
+var fullHash = regexp.MustCompile(`\b[0-9a-f]{40}([0-9a-f]{24})?\b`)
+
 // describe returns "HEAD (bc3134c)" for a commit, ". (working tree)" for the
-// current files.
+// current files. Full hashes in the spec, as GitHub Actions passes them, are
+// shortened to 7 characters, and a spec that is the commit itself is not
+// repeated: "6bc1e7b...a1b963e (6bc1e7b)", "a1b963e".
 func describe(v workspace.Version) string {
 	if v.Commit == "" {
 		return v.Spec + " (working tree)"
 	}
-	return fmt.Sprintf("%s (%s)", v.Spec, v.Commit[:min(7, len(v.Commit))])
+	short := v.Commit[:min(7, len(v.Commit))]
+	spec := fullHash.ReplaceAllStringFunc(v.Spec, func(h string) string { return h[:7] })
+	if spec == short {
+		return spec
+	}
+	return fmt.Sprintf("%s (%s)", spec, short)
 }
 
 // logger returns a printf-like function writing "bw: <message>" lines.
