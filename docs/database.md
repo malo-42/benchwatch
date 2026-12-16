@@ -68,6 +68,7 @@ erDiagram
 | `samples` | One raw measurement of one benchmark. Raw samples are kept, so verdicts can be computed again with other settings. |
 | `comparisons` | The verdict of one benchmark and one unit, head run against base run, with the medians, the change and the p-value. |
 | `findings` | A probable cause of a regression, with its evidence and its score. |
+| `jobs` | The work queue of the workers, described in [worker.md](worker.md). |
 
 Rules that the schema enforces rather than the code:
 
@@ -91,7 +92,7 @@ A merged migration is never edited: a change is a new file. Statements that cann
 
 The queries are in `internal/store/queries/*.sql`, one file per table. `make sqlc` runs `sqlc generate`, which checks each query against the schema of the migrations and writes `internal/store/*.sql.go`, `models.go` and `copyfrom.go`: never edit them by hand. Bulk inserts (`InsertSamples`, `InsertFindings`) use the `COPY` protocol.
 
-Install sqlc once (it needs a C compiler: `sudo dnf install gcc`):
+`make install` installs sqlc; by hand (it needs a C compiler: `sudo dnf install gcc`):
 
 ```sh
 go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
@@ -104,6 +105,7 @@ go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 ```sh
 make db        # docker compose up -d --wait db: PostgreSQL 18 on localhost:5432
 make test-db   # the database tests against it
+make test-all  # make db, then vet, lint and every test
 ```
 
 The database tests need `BENCHWATCH_TEST_DATABASE_URL`, a URL where the user can create databases; each test creates its own database and drops it at the end. Without the variable, or with `-short`, they are skipped, so `make check` works without PostgreSQL.
