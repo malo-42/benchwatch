@@ -49,8 +49,8 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 
 const finishRun = `-- name: FinishRun :one
 UPDATE runs
-SET status = $1, error = $2, finished_at = now()
-WHERE id = $3 AND status = 'running' AND $1::text IN ('done', 'failed')
+SET status = $1, error = $2, started_at = coalesce(started_at, now()), finished_at = now()
+WHERE id = $3 AND status IN ('queued', 'running') AND $1::text IN ('done', 'failed')
 RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
 `
 
@@ -60,8 +60,8 @@ type FinishRunParams struct {
 	ID     int64  `json:"id"`
 }
 
-// FinishRun ends a running run with the status done or failed. No row: the
-// run is not running.
+// FinishRun ends a queued or running run with the status done or failed
+// (a run may fail before it starts). No row: the run is already over.
 func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (Run, error) {
 	row := q.db.QueryRow(ctx, finishRun, arg.Status, arg.Error, arg.ID)
 	var i Run
@@ -157,6 +157,73 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordRun = `-- name: RecordRun :one
+INSERT INTO runs (repository_id, commit_sha, status, go_version, started_at, finished_at)
+VALUES ($1, $2, 'done', $3, $4, now())
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+`
+
+type RecordRunParams struct {
+	RepositoryID int64      `json:"repository_id"`
+	CommitSHA    string     `json:"commit_sha"`
+	GoVersion    string     `json:"go_version"`
+	StartedAt    *time.Time `json:"started_at"`
+}
+
+// RecordRun stores a run measured as part of another one, like the base of
+// a pull request measured alternately with its head: it is done at once.
+func (q *Queries) RecordRun(ctx context.Context, arg RecordRunParams) (Run, error) {
+	row := q.db.QueryRow(ctx, recordRun,
+		arg.RepositoryID,
+		arg.CommitSHA,
+		arg.GoVersion,
+		arg.StartedAt,
+	)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.RepositoryID,
+		&i.CommitSHA,
+		&i.BaseSHA,
+		&i.PRNumber,
+		&i.Status,
+		&i.GoVersion,
+		&i.Error,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const resetRun = `-- name: ResetRun :one
+UPDATE runs
+SET status = 'queued', started_at = NULL, go_version = '', error = ''
+WHERE id = $1 AND status = 'running'
+RETURNING id, repository_id, commit_sha, base_sha, pr_number, status, go_version, error, created_at, started_at, finished_at
+`
+
+// ResetRun puts a running run back in the queue, for a new attempt. No row:
+// the run is not running.
+func (q *Queries) ResetRun(ctx context.Context, id int64) (Run, error) {
+	row := q.db.QueryRow(ctx, resetRun, id)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.RepositoryID,
+		&i.CommitSHA,
+		&i.BaseSHA,
+		&i.PRNumber,
+		&i.Status,
+		&i.GoVersion,
+		&i.Error,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
 }
 
 const startRun = `-- name: StartRun :one

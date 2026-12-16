@@ -34,6 +34,21 @@ type Finding struct {
 	Score        float64 `json:"score"`
 }
 
+type Job struct {
+	ID          int64      `json:"id"`
+	Kind        string     `json:"kind"`
+	Payload     []byte     `json:"payload"`
+	Status      string     `json:"status"`
+	Attempts    int32      `json:"attempts"`
+	MaxAttempts int32      `json:"max_attempts"`
+	RunAfter    time.Time  `json:"run_after"`
+	LockedBy    *string    `json:"locked_by"`
+	LockedAt    *time.Time `json:"locked_at"`
+	LastError   string     `json:"last_error"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
 type Repository struct {
 	ID             int64     `json:"id"`
 	GitHubID       int64     `json:"github_id"`

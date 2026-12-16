@@ -171,9 +171,6 @@ func TestRunLifecycle(t *testing.T) {
 	if run.Status != "queued" || run.StartedAt != nil || *run.PRNumber != 12 {
 		t.Errorf("new run = %+v", run)
 	}
-	if _, err := s.FinishRun(ctx, FinishRunParams{ID: run.ID, Status: "done"}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("FinishRun of a queued run: err = %v, want ErrNotFound", err)
-	}
 	run, err = s.StartRun(ctx, StartRunParams{ID: run.ID, GoVersion: "go1.27.4"})
 	if err != nil || run.Status != "running" || run.StartedAt == nil {
 		t.Fatalf("StartRun = %+v, %v", run, err)
@@ -187,6 +184,17 @@ func TestRunLifecycle(t *testing.T) {
 	run, err = s.FinishRun(ctx, FinishRunParams{ID: run.ID, Status: "failed", Error: "build failed"})
 	if err != nil || run.Status != "failed" || run.FinishedAt == nil || run.Error != "build failed" {
 		t.Errorf("FinishRun = %+v, %v", run, err)
+	}
+	if _, err := s.FinishRun(ctx, FinishRunParams{ID: run.ID, Status: "done"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("FinishRun of a finished run: err = %v, want ErrNotFound", err)
+	}
+	early, err := s.CreateRun(ctx, CreateRunParams{RepositoryID: repo.ID, CommitSHA: sha('c')})
+	if err != nil {
+		t.Fatal(err)
+	}
+	early, err = s.FinishRun(ctx, FinishRunParams{ID: early.ID, Status: "failed", Error: "no base"})
+	if err != nil || early.StartedAt == nil || early.FinishedAt == nil {
+		t.Errorf("FinishRun of a queued run = %+v, %v; want failed with both dates", early, err)
 	}
 
 	for name, p := range map[string]CreateRunParams{
