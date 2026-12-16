@@ -154,6 +154,55 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 	return i, err
 }
 
+const jobStats = `-- name: JobStats :many
+SELECT kind,
+       (CASE WHEN status = 'running' THEN 'running'
+             WHEN run_after <= now() THEN 'ready'
+             ELSE 'delayed' END)::text AS state,
+       count(*) AS jobs,
+       extract(epoch FROM now() - min(run_after))::float8 AS waited_seconds
+FROM jobs
+WHERE status IN ('queued', 'running')
+GROUP BY 1, 2
+ORDER BY 1, 2
+`
+
+type JobStatsRow struct {
+	Kind          string  `json:"kind"`
+	State         string  `json:"state"`
+	Jobs          int64   `json:"jobs"`
+	WaitedSeconds float64 `json:"waited_seconds"`
+}
+
+// JobStats counts the jobs that are not finished, by kind and state, for
+// the metrics of the queue: running, ready (queued, run_after passed) or
+// delayed (queued, waiting for the backoff of a retry). waited_seconds is
+// the time since the run_after of the oldest job of the group.
+func (q *Queries) JobStats(ctx context.Context) ([]JobStatsRow, error) {
+	rows, err := q.db.Query(ctx, jobStats)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []JobStatsRow{}
+	for rows.Next() {
+		var i JobStatsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.State,
+			&i.Jobs,
+			&i.WaitedSeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const releaseJob = `-- name: ReleaseJob :execrows
 UPDATE jobs
 SET status = 'queued', attempts = attempts - 1, locked_by = NULL, locked_at = NULL, updated_at = now()
