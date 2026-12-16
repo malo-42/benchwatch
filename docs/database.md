@@ -69,6 +69,9 @@ erDiagram
 | `comparisons` | The verdict of one benchmark and one unit, head run against base run, with the medians, the change and the p-value. |
 | `findings` | A probable cause of a regression, with its evidence and its score. |
 | `jobs` | The work queue of the workers, described in [worker.md](worker.md). |
+| `users` | A user of the dashboard, keyed by GitHub ID like repositories. |
+| `sessions` | A signed-in session: the SHA-256 of its token, its user and its expiry date ([api.md](api.md#sessions-and-permissions)). |
+| `repository_access` | The permission of a user on a repository: `read`, `write` or `admin`. |
 
 Rules that the schema enforces rather than the code:
 

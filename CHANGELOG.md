@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `cmd/api` and `internal/httpapi`: the REST API. Repositories the user can see, benchmarks with their latest medians and their history, runs with their verdicts, comparisons with their probable causes, `POST /api/repos/{id}/runs` to measure a commit, `PATCH /api/repos/{id}/settings` with a JSON merge patch, `/healthz` and `/readyz`. Built on `http.ServeMux` with its own middlewares: request IDs, request logs, panic recovery, rate limit per client, cross-origin protection, request timeouts and session cookies. One JSON error format with stable codes, cursor pagination, server timeouts and a graceful shutdown.
+- `internal/httpapi/openapi.json`: the OpenAPI 3.1 description of the API, served at `/api/openapi.json` and checked against the routes and the responses by the tests.
+- Migration 0003: `users`, `sessions` (hashed tokens) and `repository_access` (`read`, `write`, `admin`), and the queries of the API.
+- `config.LoadAPI`: the configuration of the API, and `store.Unreachable`, which tells a database that cannot be reached from a failed query.
 - `cmd/worker`: takes `measure` jobs from the queue, fetches the base and head commits in a container with network, then compiles, measures alternately, compares and explains in a container without network, and stores the samples, comparisons and findings in one transaction. Problems of the measured code fail the run with the compiler or test output; other problems are retried.
 - `internal/queue`: a job queue in PostgreSQL (`jobs` table, `FOR UPDATE SKIP LOCKED`, `NOTIFY` on every ready job, retries with exponential backoff, permanent failures, heartbeats and requeuing of stale jobs) and `Pool`, a worker pool with a graceful shutdown that gives running jobs back to the queue.
 - `internal/config`: the configuration of the worker from environment variables, every invalid value reported at once.
@@ -23,7 +27,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `internal/bench`: `Runner` runs `go` and the test binaries through an injectable `ExecFunc`, so the same code runs on the host for `bw` and in a container for the worker. The package functions keep their behavior.
 - `internal/explain`: `Regressions` finds the probable causes of every regression of a comparison; `bw compare` and the worker share it.
-- `make test-db` also runs the tests of `internal/queue` and `cmd/worker`.
+- `make test-db` also runs the tests of `internal/queue`, `internal/httpapi`, `cmd/worker` and `cmd/api`.
+- The kind and the payload of measure jobs move to `internal/queue` (`queue.KindMeasure`, `queue.MeasurePayload`), shared by the API and the worker.
+- `store.Settings.Validate` refuses a package pattern that starts with `-` or contains spaces.
 
 ## [0.2.0] - 2026-12-16
 
