@@ -80,7 +80,7 @@ func TestCrossOrigin(t *testing.T) {
 
 func TestRecoverPanics(t *testing.T) {
 	log, logs := testLogger()
-	h := withRequestID(logRequests(log, recoverPanics(log, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := withRequestID(logRequests(log, nil, recoverPanics(log, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom")
 	}))))
 	errorOf(t, do(t, h, "GET", "/x", nil), http.StatusInternalServerError, CodeInternal)

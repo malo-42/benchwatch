@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -39,10 +40,47 @@ func (s *syncBuffer) String() string {
 func TestRunBadConfig(t *testing.T) {
 	var stderr bytes.Buffer
 	env := map[string]string{"BENCHWATCH_PUBLIC_URL": "bench.example.com"}
-	code := run(t.Context(), func(k string) string { return env[k] }, &stderr)
+	code := run(t.Context(), nil, func(k string) string { return env[k] }, io.Discard, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), "DATABASE_URL is required") || !strings.Contains(stderr.String(), "BENCHWATCH_PUBLIC_URL") {
 		t.Errorf("run with a bad configuration = %d, %q; want 2 and every problem", code, stderr.String())
 	}
+}
+
+func TestRunFlags(t *testing.T) {
+	env := map[string]string{"DATABASE_URL": "postgres://db/bw", "BENCHWATCH_ADDR": freeAddr(t)}
+	getenv := func(k string) string { return env[k] }
+	for _, tt := range []struct {
+		args           []string
+		code           int
+		stdout, stderr string
+	}{
+		{[]string{"-version"}, 0, "api ", ""},
+		{[]string{"-h"}, 0, "", "-healthcheck"},
+		{[]string{"-nope"}, 2, "", "flag provided but not defined"},
+		{[]string{"serve"}, 2, "", `unexpected argument "serve"`},
+		{[]string{"-healthcheck"}, 1, "", "api: admin: "}, // nothing listens
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(t.Context(), tt.args, getenv, &stdout, &stderr)
+		if code != tt.code || !strings.Contains(stdout.String(), tt.stdout) || !strings.Contains(stderr.String(), tt.stderr) {
+			t.Errorf("api %q = %d, stdout %q, stderr %q; want %d, %q, %q", tt.args, code, stdout.String(), stderr.String(), tt.code, tt.stdout, tt.stderr)
+		}
+	}
+}
+
+// freeAddr returns a loopback address that nothing listens on.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
 }
 
 // openStream creates a user, a repository and a queued run in the
@@ -129,20 +167,26 @@ func TestServe(t *testing.T) {
 		"BENCHWATCH_GITHUB_CLIENT_ID":      "Iv23test",
 		"BENCHWATCH_GITHUB_CLIENT_SECRET":  "client secret",
 		"BENCHWATCH_GITHUB_WEBHOOK_SECRET": "0123456789abcdef0123456789abcdef",
+		"BENCHWATCH_ADMIN_ADDR":            "127.0.0.1:0",
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	var logs syncBuffer
 	done := make(chan int)
-	go func() { done <- run(ctx, func(k string) string { return env[k] }, &logs) }()
+	go func() { done <- run(ctx, nil, func(k string) string { return env[k] }, io.Discard, &logs) }()
 
 	addr := regexp.MustCompile(`msg=listening addr=(\S+)`)
-	var base string
-	for deadline := time.Now().Add(10 * time.Second); base == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	adminAddr := regexp.MustCompile(`msg="admin server listening" addr=(\S+)`)
+	var base, adminBase string
+	for deadline := time.Now().Add(10 * time.Second); (base == "" || adminBase == "") && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if m := addr.FindStringSubmatch(logs.String()); m != nil {
 			base = "http://" + m[1]
+			env["BENCHWATCH_ADDR"] = m[1] // for -healthcheck
+		}
+		if m := adminAddr.FindStringSubmatch(logs.String()); m != nil {
+			adminBase = "http://" + m[1]
 		}
 	}
-	if base == "" {
+	if base == "" || adminBase == "" {
 		stop()
 		t.Fatalf("the API did not start:\n%s", logs.String())
 	}
@@ -151,7 +195,11 @@ func TestServe(t *testing.T) {
 	var location string
 	send := func(method, path, body string) (int, string) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), method, base+path, strings.NewReader(body))
+		url := path
+		if !strings.HasPrefix(url, "http://") {
+			url = base + path
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -191,6 +239,25 @@ func TestServe(t *testing.T) {
 		t.Errorf("unknown API path: %d %s", code, body)
 	}
 
+	// The admin server: the health of the API, its metrics and profiles.
+	if code, body := get(adminBase + "/readyz"); code != http.StatusOK || body != `{"status":"ok"}` {
+		t.Errorf("admin readyz: %d %s", code, body)
+	}
+	code, body := get(adminBase + "/metrics")
+	for _, want := range []string{`benchwatch_http_requests_total{code="401",route="GET /api/me"} 1`, `benchwatch_http_requests_total{code="200",route="web"} 1`,
+		"benchwatch_event_streams 0", "go_goroutines ", "process_resident_memory_bytes "} {
+		if code != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("admin metrics: %d, no %q", code, want)
+		}
+	}
+	if code, _ := get(adminBase + "/debug/pprof/goroutine?debug=1"); code != http.StatusOK {
+		t.Errorf("admin pprof: %d", code)
+	}
+	var stderr bytes.Buffer
+	if code := run(t.Context(), []string{"-healthcheck"}, func(k string) string { return env[k] }, io.Discard, &stderr); code != 0 {
+		t.Errorf("api -healthcheck = %d: %s", code, stderr.String())
+	}
+
 	// An open event stream does not hold the shutdown back.
 	streamEnded := openStream(t, base, env["DATABASE_URL"])
 	stop()
@@ -207,7 +274,7 @@ func TestServe(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Error("the event stream did not end")
 	}
-	for _, want := range []string{"migrations applied", `msg="GitHub App" client_id=Iv23test webhook=https://bench.example/webhooks/github`, "msg=listening", "msg=request method=GET path=/api/me", "status=401", "shutting down", "server stopped"} {
+	for _, want := range []string{"msg=starting version=", "migrations applied", `msg="GitHub App" client_id=Iv23test webhook=https://bench.example/webhooks/github`, "msg=listening", "msg=request method=GET path=/api/me", "status=401", "shutting down", "server stopped"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("no %q in the logs:\n%s", want, logs.String())
 		}

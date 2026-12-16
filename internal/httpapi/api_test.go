@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/malo-42/benchwatch/internal/queue"
 	"github.com/malo-42/benchwatch/internal/store"
@@ -26,7 +27,8 @@ type fixture struct {
 	st           *store.Store
 	srv          *Server
 	h            http.Handler
-	alice, bob   string // session tokens
+	reg          *prometheus.Registry // the metrics of srv
+	alice, bob   string               // session tokens
 	expired      string
 	parser       store.Repository // alice admin, bob read
 	encoder      store.Repository // alice read
@@ -46,7 +48,10 @@ func newFixture(t *testing.T) *fixture {
 	ctx := t.Context()
 	f := &fixture{t: t, st: st}
 	log, _ := testLogger()
-	f.srv = New(st, testConfig(), log)
+	cfg := testConfig()
+	f.reg = prometheus.NewRegistry()
+	cfg.Metrics = f.reg
+	f.srv = New(st, cfg, log)
 	f.h = f.srv.Handler()
 	must := func(err error) {
 		t.Helper()

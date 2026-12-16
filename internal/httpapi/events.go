@@ -176,6 +176,13 @@ func (h *hub) listen(ctx context.Context) {
 	}
 }
 
+// streams returns the number of open streams.
+func (h *hub) streams() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.count
+}
+
 // close ends every stream, at shutdown.
 func (h *hub) close() {
 	h.once.Do(func() { close(h.closed) })
@@ -234,6 +241,7 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) error {
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no") // nginx: do not buffer the stream
+	requestInfo(r.Context()).stream = true
 	w.WriteHeader(http.StatusOK)
 	sse := &sseWriter{w: w, rc: rc}
 	sse.printf("retry: %d\n\n", streamRetry.Milliseconds())
