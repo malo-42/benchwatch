@@ -68,6 +68,12 @@ func command(ctx context.Context, dir string, env []string, name string, args ..
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
+	if abs, err := filepath.Abs(dir); err == nil {
+		// With an explicit Env, exec keeps our PWD. Tools that trust PWD,
+		// like go, would then see dir through its resolved path, not the
+		// one we use, if it goes through a symbolic link.
+		cmd.Env = append(cmd.Env, "PWD="+abs)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		// A negative pid targets the whole process group.
