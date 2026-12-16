@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: build check clean db fmt images install lint sqlc test test-all test-db tidy vet web web-check web-dev help
+.PHONY: build check clean db down fmt images install lint sqlc test test-all test-db tidy up vet web web-check web-dev help
 
 TEST_DATABASE_URL ?= postgres://benchwatch:benchwatch@localhost:5432/benchwatch?sslmode=disable
 # Packages whose tests need PostgreSQL.
@@ -16,6 +16,9 @@ clean: ## Remove bin/
 
 db: ## Start PostgreSQL in Docker and wait until it is ready
 	docker compose up -d --wait db
+
+down: ## Stop the services of docker compose; the data stays
+	docker compose down
 
 fmt: ## Format code (gofmt, goimports)
 	golangci-lint fmt
@@ -44,6 +47,9 @@ test-db: ## Run the database tests against the PostgreSQL of make db
 
 tidy: ## Tidy go.mod and go.sum
 	go mod tidy
+
+up: ## Build and start PostgreSQL, the API and the worker with docker compose, and wait until they are ready
+	docker compose up -d --build --wait
 
 vet: ## Run go vet
 	go vet ./...
