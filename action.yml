@@ -1,0 +1,58 @@
+name: benchwatch
+description: Compare the Go benchmarks of a pull request with its base, explain the regressions and publish the report as a comment.
+branding:
+  icon: activity
+  color: blue
+
+inputs:
+  count:
+    description: Number of alternating rounds, passed to -count (between 4 and 20).
+    default: "10"
+  args:
+    description: Extra options of bw compare, split on spaces without quotes, for example "-bench Parse -pkg ./internal/...".
+    default: ""
+  token:
+    description: Token used to publish the comment. It needs the pull-requests write permission.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install bw
+      shell: bash
+      env:
+        # setup-go sets GOTOOLCHAIN=local: let go fetch the toolchain that
+        # bw needs if the repository uses an older Go.
+        GOTOOLCHAIN: auto
+      run: |
+        cd "$GITHUB_ACTION_PATH" && go install ./cmd/bw
+        gobin="$(go env GOBIN)"
+        echo "${gobin:-$(go env GOPATH)/bin}" >> "$GITHUB_PATH"
+
+    - name: Compare and comment
+      shell: bash
+      env:
+        COUNT: ${{ inputs.count }}
+        ARGS: ${{ inputs.args }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: |
+        set +e
+        if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+          echo "::error::benchwatch runs on pull_request events only"
+          exit 2
+        fi
+        read -r -a extra <<< "$ARGS"
+        report="$RUNNER_TEMP/bw.md"
+        bw compare -count "$COUNT" -markdown "${extra[@]}" "$BASE_SHA...$HEAD_SHA" > "$report"
+        code=$?
+        if [ "$code" -ge 2 ]; then
+          echo "::error::bw compare failed with exit code $code"
+          exit "$code"
+        fi
+        cat "$report" >> "$GITHUB_STEP_SUMMARY"
+        if ! bw comment -file "$report"; then
+          echo "::warning::comment not published (a pull request from a fork has a read-only token)"
+        fi
+        exit "$code"
