@@ -14,7 +14,8 @@
 #                      or its go directive)
 #   GOLANGCI_LINT_VERSION, SQLC_VERSION
 #                      pinned tool versions (defaults below)
-#   GO_DOWNLOAD_URL    where Go archives are downloaded (default: https://go.dev/dl)
+#   GO_DOWNLOAD_URL    where Go archives and the JSON list of their checksums
+#                      are downloaded (default: https://go.dev/dl)
 set -euo pipefail
 
 GOLANGCI_LINT_VERSION=${GOLANGCI_LINT_VERSION:-2.16.0}
@@ -52,6 +53,18 @@ run() {
 	else
 		"$@"
 	fi
+}
+
+# go_sha256 prints the SHA-256 of the Go archive $1, read from the list of
+# every release that go.dev publishes in JSON: go.dev/dl serves no checksum
+# files. Without spaces, and with one line per field, the layout of the
+# JSON does not matter: in each file, "filename" comes before "sha256".
+go_sha256() {
+	fetch "$GO_DOWNLOAD_URL/?mode=json&include=all" "$tmp/go-releases.json"
+	tr -d ' \t\r\n' <"$tmp/go-releases.json" | sed 's/[,{}]/\n/g' | awk -v file="$1" '
+		$0 == "\"filename\":\"" file "\"" { found = 1; next }
+		found && sub(/^"sha256":"/, "") { sub(/"$/, ""); print; exit }
+	'
 }
 
 # version_ge reports whether version $1 is at least version $2.
@@ -135,9 +148,9 @@ else
 	if [ "$DRY_RUN" = 1 ]; then
 		run curl -fsSLO "$GO_DOWNLOAD_URL/$file"
 	else
+		sum=$(go_sha256 "$file")
+		[[ $sum =~ ^[0-9a-f]{64}$ ]] || die "no SHA-256 for $file in the list of $GO_DOWNLOAD_URL"
 		fetch "$GO_DOWNLOAD_URL/$file" "$tmp/$file"
-		fetch "$GO_DOWNLOAD_URL/$file.sha256" "$tmp/$file.sha256"
-		sum=$(tr -d '[:space:]' <"$tmp/$file.sha256")
 		printf '%s  %s\n' "$sum" "$tmp/$file" | sha256sum -c --status ||
 			die "checksum mismatch for $file: download it again"
 		ok "checksum verified ($sum)"

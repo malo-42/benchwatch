@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `make install` reads the SHA-256 of the Go archive from the JSON list of the Go releases (`go.dev/dl/?mode=json&include=all`). It asked go.dev for a `.sha256` file that it does not serve, so the check failed and Go was not installed.
+
 ## [1.0.0] - 2026-12-16
 
 The first stable version. Besides `bw`, benchwatch is now a service: a GitHub App that measures each pull request in disposable containers, publishes a check run and a comment, and shows every benchmark and every run, live, on a dashboard. `docker compose up` starts it, with its health checks, metrics and profiles, and GitHub Actions checks every change.
