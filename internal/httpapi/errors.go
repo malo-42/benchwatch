@@ -14,7 +14,7 @@ import (
 // them; messages are for humans and may change.
 const (
 	CodeBadRequest       = "bad_request"            // 400: malformed request, query parameter or cursor
-	CodeUnauthorized     = "unauthorized"           // 401: no valid session or a bad webhook signature
+	CodeUnauthorized     = "unauthorized"           // 401: no valid session, a bad webhook signature or a refused sign-in
 	CodeForbidden        = "forbidden"              // 403: not allowed, or a cross-origin request
 	CodeNotFound         = "not_found"              // 404: no such resource, or not visible to the user
 	CodeMethodNotAllowed = "method_not_allowed"     // 405
@@ -23,6 +23,7 @@ const (
 	CodeInvalid          = "invalid_request"        // 422: well formed but invalid values, see details
 	CodeRateLimited      = "rate_limited"           // 429: see the Retry-After header
 	CodeInternal         = "internal"               // 500
+	CodeBadGateway       = "bad_gateway"            // 502: GitHub did not answer as expected
 	CodeUnavailable      = "unavailable"            // 503: database unreachable, request timeout, no GitHub App
 )
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "benchwatch API",
     "version": "0.3.0-dev",
-    "description": "The REST API of benchwatch: repositories, benchmark histories, runs with their verdicts and probable causes, and settings. Every request under /api needs the session cookie, except this document. The GitHub App sends its signed webhooks to /webhooks/github. Errors always have the Error shape. Lists are paginated with opaque cursors.",
+    "description": "The REST API of benchwatch: repositories, benchmark histories, runs with their verdicts and probable causes, and settings. Every request under /api needs the session cookie, except this document; users get one by signing in with GitHub at /auth/login. The GitHub App sends its signed webhooks to /webhooks/github. Errors always have the Error shape. Lists are paginated with opaque cursors.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -31,7 +31,7 @@
     },
     {
       "name": "session",
-      "description": "The signed-in user."
+      "description": "Signing in with GitHub, and the signed-in user."
     },
     {
       "name": "github",
@@ -237,6 +237,155 @@
           },
           "503": {
             "description": "No GitHub App configured, the database is unreachable or the request took too long (unavailable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "get": {
+        "operationId": "login",
+        "summary": "Sign in with GitHub",
+        "tags": [
+          "session"
+        ],
+        "description": "Starts the OAuth web flow with PKCE (S256). The state, the verifier and next live 10 minutes in an HttpOnly cookie.",
+        "parameters": [
+          {
+            "name": "next",
+            "in": "query",
+            "required": false,
+            "description": "A path of this site to go back to once signed in; anything else means /.",
+            "schema": {
+              "type": "string",
+              "default": "/"
+            },
+            "example": "/repos/3"
+          }
+        ],
+        "security": [],
+        "responses": {
+          "302": {
+            "description": "To GitHub, which asks the user to authorize the App; sets the short-lived bw_oauth cookie",
+            "headers": {
+              "Location": {
+                "description": "The authorization page of GitHub",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "description": "No GitHub App configured (unavailable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/callback": {
+      "get": {
+        "operationId": "authCallback",
+        "summary": "Where GitHub sends the user back",
+        "tags": [
+          "session"
+        ],
+        "description": "Checks the state against the bw_oauth cookie, trades the code for a user access token, reads the user and the repositories they reach through the App, replaces their access with their roles on GitHub, and starts a session. The token is not kept.",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "description": "Set by GitHub when the user refused.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "303": {
+            "description": "Signed in: sets the session cookie and goes to next",
+            "headers": {
+              "Location": {
+                "description": "The next parameter of /auth/login",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "bw_session",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No sign-in started in this browser, or a state that does not match (bad_request)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The user or GitHub refused the sign-in (unauthorized)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          },
+          "503": {
+            "description": "No GitHub App configured, or the database is unreachable (unavailable)",
             "content": {
               "application/json": {
                 "schema": {
@@ -994,6 +1143,16 @@
           }
         }
       },
+      "BadGateway": {
+        "description": "GitHub did not answer as expected (bad_gateway)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "Unavailable": {
         "description": "The database is unreachable or the request took longer than 10 seconds (unavailable)",
         "content": {
@@ -1033,6 +1192,7 @@
                   "invalid_request",
                   "rate_limited",
                   "internal",
+                  "bad_gateway",
                   "unavailable"
                 ],
                 "description": "Stable, machine-readable code."

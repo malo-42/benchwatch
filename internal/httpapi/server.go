@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/malo-42/benchwatch/internal/github"
 	"github.com/malo-42/benchwatch/internal/store"
 )
 
@@ -20,8 +21,9 @@ type Config struct {
 	TrustProxy     bool          // the client address is the last one of X-Forwarded-For
 	RequestTimeout time.Duration // maximum duration of an API request; 0: DefaultRequestTimeout
 
-	// The GitHub App. Without it, webhooks answer 503.
-	WebhookSecret []byte // secret of the webhook, to check the signature of the deliveries
+	// The GitHub App. Without it, webhooks and sign-in answer 503.
+	WebhookSecret []byte        // secret of the webhook, to check the signature of the deliveries
+	OAuth         *github.OAuth // signs users in with GitHub
 }
 
 // DefaultRequestTimeout bounds the work of one API request, database
@@ -84,6 +86,8 @@ func (s *Server) routes() []route {
 		{"GET", "/readyz", public, s.readyz},
 		{"GET", "/api/openapi.json", limited, serveOpenAPI},
 		{"POST", "/webhooks/github", hook, s.webhook},
+		{"GET", "/auth/login", limited, s.login},
+		{"GET", "/auth/callback", limited, s.callback},
 		{"GET", "/api/me", signed, s.me},
 		{"POST", "/api/logout", signed, s.logout},
 		{"GET", "/api/repos", signed, s.listRepos},
