@@ -12,8 +12,11 @@ import (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	// SIGPIPE (bw compare 2>&1 | head -1, once head has exited) stops the
+	// work like Ctrl+C, so that the temporary directories are still removed.
+	// Output to a closed pipe is dropped quietly (quietPipe).
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
+	code := run(ctx, os.Args[1:], quietPipe{os.Stdout}, os.Stderr)
 	stop()
 	os.Exit(code)
 }
@@ -30,11 +33,11 @@ Commands:
 `)
 }
 
-// run picks the command from args[0] (args without the program name):
-// "compare", "compiler", "profile", "version", or "help", "-h", "--help" which write the help on
-// stdout and return 0. Without arguments, it writes the help on stderr and
-// returns 2. With an unknown command, it writes on stderr
-// `bw: unknown command "x"`, an empty line, then the help, and returns 2.
+// run picks the command from args[0] (args without the program name) and
+// returns its exit code. "help", "-h" and "--help" write the help on stdout
+// and return 0. Without arguments, it writes the help on stderr and returns
+// 2. With an unknown command, it writes on stderr `bw: unknown command "x"`,
+// an empty line, then the help, and returns 2.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
