@@ -69,7 +69,9 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			writeError(w, r, s.log, errorf(http.StatusUnauthorized, CodeUnauthorized, "sign in first"))
 			return
 		}
-		row, err := s.store.GetSessionUser(r.Context(), hashToken(c.Value))
+		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout) // an event stream has no other
+		row, err := s.store.GetSessionUser(ctx, hashToken(c.Value))
+		cancel()
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, r, s.log, errorf(http.StatusUnauthorized, CodeUnauthorized, "the session has expired, sign in again"))
 			return

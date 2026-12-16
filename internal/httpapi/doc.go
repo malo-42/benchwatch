@@ -8,6 +8,10 @@
 // and publishes the results. A sign-in follows the OAuth web flow with
 // PKCE, and the access of the user mirrors their roles on GitHub.
 //
+// GET /api/runs/{id}/events streams the life of a run as server-sent
+// events, for the dashboard. A single PostgreSQL connection in LISTEN per
+// process feeds every stream (see store.RunEventsChannel).
+//
 // It only uses the router of the standard library (net/http.ServeMux) and
 // its own middlewares: request IDs, structured logs, panic recovery, rate
 // limiting, cross-origin protection, request timeouts and session

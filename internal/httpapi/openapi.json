@@ -919,6 +919,59 @@
         }
       }
     },
+    "/api/runs/{id}/events": {
+      "get": {
+        "operationId": "runEvents",
+        "summary": "Follow a run live (server-sent events)",
+        "tags": [
+          "runs"
+        ],
+        "description": "Not limited by the 10-second timeout of the other requests. The data of run events has the Run schema, the data of progress events the Progress schema.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A stream of server-sent events. event run: the Run, when the stream opens and at each change of its status. event progress: a Progress. A comment line every 20 seconds keeps the connection open. The stream ends once the run is done, failed or cancelled, and after 30 minutes; the browser then opens it again.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "retry: 5000\n\nevent: run\ndata: {\"id\":12,\"status\":\"running\",…}\n\nevent: progress\ndata: {\"phase\":\"measuring\",\"round\":3,\"rounds\":10}\n\n"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/api/comparisons/{id}": {
       "get": {
         "operationId": "getComparison",
@@ -1902,6 +1955,39 @@
         "example": {
           "commit_sha": "6c85c6ecc7ad68ebf018cb152c8731e23df3fd16",
           "base_sha": "2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
+        }
+      },
+      "Progress": {
+        "type": "object",
+        "required": [
+          "phase"
+        ],
+        "description": "The data of a progress event: what the worker is doing with the run.",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "fetching",
+              "compiling",
+              "measuring",
+              "explaining"
+            ]
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "measuring: the round that starts."
+          },
+          "rounds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "measuring: the number of rounds."
+          }
+        },
+        "example": {
+          "phase": "measuring",
+          "round": 3,
+          "rounds": 10
         }
       },
       "WebhookResult": {

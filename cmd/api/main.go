@@ -83,6 +83,7 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 	}
 	api := httpapi.New(st, apiCfg, log)
 	srv := httpapi.NewHTTPServer(cfg.Addr, api.Handler(), log)
+	srv.RegisterOnShutdown(api.CloseStreams) // Shutdown would wait for the event streams
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.Addr)
 	if err != nil {
@@ -110,6 +111,10 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 	})
 	g.Go(func() error {
 		api.CleanSessions(gctx)
+		return nil
+	})
+	g.Go(func() error {
+		api.ListenEvents(gctx)
 		return nil
 	})
 	if err := g.Wait(); err != nil {
