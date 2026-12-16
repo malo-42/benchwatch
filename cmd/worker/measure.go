@@ -55,6 +55,10 @@ type Measurer struct {
 	Limits      sandbox.Limits                     // resources of the containers
 	Timeout     time.Duration                      // maximum duration of a job
 	Logger      *slog.Logger
+
+	// GitEnv returns the environment of the git commands that fetch the
+	// repository, with its credentials; nil fetches without any.
+	GitEnv func(ctx context.Context, repo store.Repository) ([]string, error)
 }
 
 // errNoWork reports a job with nothing to do: it completes.
@@ -65,7 +69,8 @@ var errNoWork = errors.New("nothing to do")
 // everything, then marks the run done. A problem of the measured code (it
 // does not compile, a benchmark fails) fails the run and the job at once.
 // Any other problem puts the run back in the queue while the job has
-// attempts left, and fails it after the last one.
+// attempts left, and fails it after the last one. Every change of the
+// status of the run enqueues its publication on GitHub.
 func (m *Measurer) Handle(ctx context.Context, job store.Job) error {
 	var p queue.MeasurePayload
 	if err := json.Unmarshal(job.Payload, &p); err != nil {
@@ -83,8 +88,12 @@ func (m *Measurer) Handle(ctx context.Context, job store.Job) error {
 
 	runCtx, cancel := context.WithTimeout(ctx, m.Timeout)
 	defer cancel()
-	err = m.measure(runCtx, run, log)
+	err = m.measure(runCtx, run, p.MergeBase, log)
 	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errNoWork) {
+		log.Info("run cancelled while it was prepared")
 		return nil
 	}
 	if ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
@@ -99,14 +108,22 @@ func (m *Measurer) Handle(ctx context.Context, job store.Job) error {
 	if ctx.Err() != nil {
 		final = false // stopped by the shutdown: the job is given back
 	}
-	if final {
-		if _, ferr := m.Store.FinishRun(settle, store.FinishRunParams{ID: run.ID, Status: "failed", Error: runError(err)}); ferr != nil {
-			err = errors.Join(err, ferr)
+	serr := m.Store.Tx(settle, func(q *store.Queries) error {
+		var err2 error
+		if final {
+			_, err2 = q.FinishRun(settle, store.FinishRunParams{ID: run.ID, Status: "failed", Error: runError(err)})
+		} else {
+			_, err2 = q.ResetRun(settle, run.ID)
 		}
-	} else if _, rerr := m.Store.ResetRun(settle, run.ID); rerr != nil && !errors.Is(rerr, store.ErrNotFound) {
-		err = errors.Join(err, rerr)
-	}
-	return err
+		if errors.Is(err2, store.ErrNotFound) {
+			return nil // the run did not start, or is already over
+		}
+		if err2 != nil {
+			return err2
+		}
+		return queue.Publish(settle, q, run.ID)
+	})
+	return errors.Join(err, serr)
 }
 
 // prepareRun loads the run and makes sure it can start: a run left
@@ -121,8 +138,10 @@ func (m *Measurer) prepareRun(ctx context.Context, id int64) (store.Run, error) 
 		return run, err
 	}
 	switch run.Status {
-	case "done", "failed":
+	case "done", "failed", "cancelled":
 		return run, errNoWork
+	case "waiting":
+		return run, queue.Permanent(fmt.Errorf("run %d waits for a maintainer's approval", id))
 	case "running":
 		if run, err = m.Store.ResetRun(ctx, id); err != nil {
 			return run, err
@@ -141,8 +160,9 @@ type side struct {
 	dir  string // module directory
 }
 
-// measure does the work of a run that is queued.
-func (m *Measurer) measure(ctx context.Context, run store.Run, log *slog.Logger) error {
+// measure does the work of a run that is queued. With mergeBase, the base
+// is the merge base of the base commit of the run and its commit.
+func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, log *slog.Logger) error {
 	repo, err := m.Store.GetRepository(ctx, run.RepositoryID)
 	if err != nil {
 		return err
@@ -167,13 +187,23 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, log *slog.Logger)
 	online := spec
 	online.Network, online.Env = true, sandbox.GoEnv(m.CacheDir, true)
 	goVersion, err := withSandbox(ctx, m, online, func(sb Sandbox) (string, error) {
-		return m.prepare(ctx, sb, repo, jobDir, sides, log)
+		return m.prepare(ctx, sb, repo, jobDir, sides, mergeBase, log)
 	})
 	if err != nil {
 		return err
 	}
 	started := time.Now()
-	if _, err := m.Store.StartRun(ctx, store.StartRunParams{ID: run.ID, GoVersion: goVersion}); err != nil {
+	err = m.Store.Tx(ctx, func(q *store.Queries) error {
+		_, err := q.StartRun(ctx, store.StartRunParams{ID: run.ID, GoVersion: goVersion, BaseSHA: &sides[0].sha})
+		if errors.Is(err, store.ErrNotFound) {
+			return errNoWork // cancelled by a newer commit in the meantime
+		}
+		if err != nil {
+			return err
+		}
+		return queue.Publish(ctx, q, run.ID)
+	})
+	if err != nil {
 		return err
 	}
 
@@ -186,7 +216,7 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, log *slog.Logger)
 	if err != nil {
 		return err
 	}
-	return m.save(ctx, run, repo, goVersion, started, res)
+	return m.save(ctx, run, repo, sides[0].sha, goVersion, started, res)
 }
 
 // withSandbox runs fn with a new sandbox, closed afterwards.
@@ -204,31 +234,54 @@ func withSandbox[T any](ctx context.Context, m *Measurer, spec sandbox.Spec, fn 
 }
 
 // prepare fetches the two commits into git worktrees and downloads their
-// modules. It returns the Go version of the image.
-func (m *Measurer) prepare(ctx context.Context, sb Sandbox, repo store.Repository, jobDir string, sides []side, log *slog.Logger) (string, error) {
+// modules. It returns the Go version of the image. With mergeBase, it
+// replaces the base by the merge base of the base and the head, found in
+// the history of the commits.
+func (m *Measurer) prepare(ctx context.Context, sb Sandbox, repo store.Repository, jobDir string, sides []side, mergeBase bool, log *slog.Logger) (string, error) {
 	version, err := sb.Exec(ctx, jobDir, nil, "go", "env", "GOVERSION")
 	if err != nil {
 		return "", err
 	}
+	var env []string
+	if m.GitEnv != nil {
+		if env, err = m.GitEnv(ctx, repo); err != nil {
+			return "", fmt.Errorf("credentials of %s/%s: %w", repo.Owner, repo.Name, err)
+		}
+	}
 	src := filepath.Join(jobDir, "src")
-	git := func(args ...string) error {
-		_, err := sb.Exec(ctx, jobDir, nil, "git", append([]string{"-C", src}, args...)...)
-		return err
+	git := func(args ...string) ([]byte, error) {
+		return sb.Exec(ctx, jobDir, env, "git", append([]string{"-C", src}, args...)...)
 	}
 	log.Info("fetching", "repo", repo.Owner+"/"+repo.Name, "base", sides[0].sha, "head", sides[1].sha)
 	if _, err := sb.Exec(ctx, jobDir, nil, "git", "init", "--quiet", src); err != nil {
 		return "", err
 	}
-	if err := git("remote", "add", "origin", m.CloneURL(repo)); err != nil {
+	if _, err := git("remote", "add", "origin", m.CloneURL(repo)); err != nil {
 		return "", err
 	}
 	// A commit can be fetched by its hash, even one that only a pull
-	// request references; the history is not needed.
-	if err := git("fetch", "--quiet", "--depth=1", "origin", sides[0].sha, sides[1].sha); err != nil {
+	// request references. The history of the commits, without their files
+	// (a "treeless" partial clone), is enough to find the merge base; git
+	// fetches the files of the two worktrees on demand.
+	if _, err := git("fetch", "--quiet", "--filter=tree:0", "origin", sides[0].sha, sides[1].sha); err != nil {
 		return "", err
 	}
+	if mergeBase {
+		out, err := git("merge-base", sides[0].sha, sides[1].sha)
+		if err != nil {
+			return "", queue.Permanent(fmt.Errorf("%s and %s have no common ancestor: %w", sides[0].sha, sides[1].sha, err))
+		}
+		base := strings.TrimSpace(string(out))
+		if base != sides[0].sha {
+			log.Info("merge base", "base", base)
+		}
+		sides[0].sha = base
+	}
+	if sides[0].sha == sides[1].sha {
+		return "", queue.Permanent(fmt.Errorf("nothing to compare: the base is the commit %s itself", sides[1].sha))
+	}
 	for _, s := range sides {
-		if err := git("worktree", "add", "--quiet", "--detach", s.dir, s.sha); err != nil {
+		if _, err := git("worktree", "add", "--quiet", "--detach", s.dir, s.sha); err != nil {
 			return "", err
 		}
 		if _, err := os.Stat(filepath.Join(s.dir, "go.mod")); err != nil {
@@ -358,11 +411,12 @@ func (m *Measurer) markModified(ctx context.Context, runner Runner, sides []side
 }
 
 // save stores the base run, the samples of both runs, the comparisons with
-// their causes, and marks the run done, in one transaction.
-func (m *Measurer) save(ctx context.Context, run store.Run, repo store.Repository, goVersion string, started time.Time, res result) error {
+// their causes, marks the run done and enqueues its publication, in one
+// transaction.
+func (m *Measurer) save(ctx context.Context, run store.Run, repo store.Repository, baseSHA, goVersion string, started time.Time, res result) error {
 	return m.Store.Tx(ctx, func(q *store.Queries) error {
 		baseRun, err := q.RecordRun(ctx, store.RecordRunParams{
-			RepositoryID: repo.ID, CommitSHA: *run.BaseSHA, GoVersion: goVersion, StartedAt: &started,
+			RepositoryID: repo.ID, CommitSHA: baseSHA, GoVersion: goVersion, StartedAt: &started,
 		})
 		if err != nil {
 			return err
@@ -380,8 +434,10 @@ func (m *Measurer) save(ctx context.Context, run store.Run, repo store.Repositor
 				return err
 			}
 		}
-		_, err = q.FinishRun(ctx, store.FinishRunParams{ID: run.ID, Status: "done"})
-		return err
+		if _, err := q.FinishRun(ctx, store.FinishRunParams{ID: run.ID, Status: "done"}); err != nil {
+			return err
+		}
+		return queue.Publish(ctx, q, run.ID)
 	})
 }
 

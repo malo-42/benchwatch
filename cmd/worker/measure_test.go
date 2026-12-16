@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -139,10 +141,12 @@ func slowerHead(files map[string]string) {
 }
 
 type fixture struct {
-	s   *store.Store
-	m   *Measurer
-	run store.Run
-	job store.Job
+	s          *store.Store
+	m          *Measurer
+	run        store.Run
+	job        store.Job
+	src        string // the measured repository
+	base, head string // its two commits
 }
 
 // newFixture stores a repository and a run of head against base, and
@@ -184,7 +188,7 @@ func newFixture(t *testing.T, edit func(map[string]string)) *fixture {
 		Timeout:     5 * time.Minute,
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	return &fixture{s: s, m: m, run: run, job: job}
+	return &fixture{s: s, m: m, run: run, job: job, src: src, base: base, head: head}
 }
 
 func (f *fixture) reload(t *testing.T) store.Run {
@@ -318,5 +322,176 @@ func TestMeasureBadJobs(t *testing.T) {
 	job.Payload = []byte(`{"run_id": ` + strconv.FormatInt(noBase.ID, 10) + `}`)
 	if err := f.m.Handle(ctx, job); !errors.Is(err, queue.ErrPermanent) {
 		t.Errorf("run without base: err = %v, want a permanent failure", err)
+	}
+}
+
+// commitOn commits a new file on top of parent in the repository dir, and
+// returns the new commit.
+func commitOn(t *testing.T, dir, parent, file string) string {
+	t.Helper()
+	git := func(args ...string) string {
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("checkout", "--quiet", "--detach", parent)
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(file+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", file)
+	git("commit", "--quiet", "-m", "add "+file)
+	return git("rev-parse", "HEAD")
+}
+
+// publications returns the number of publish jobs queued for the run.
+func publications(t *testing.T, s *store.Store, runID int64) int {
+	t.Helper()
+	var n int
+	err := s.Pool().QueryRow(t.Context(),
+		`SELECT count(*) FROM jobs WHERE kind = 'publish' AND (payload->>'run_id')::bigint = $1`, runID).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestMeasurePublishes(t *testing.T) {
+	f := newFixture(t, slowerHead)
+	if err := f.m.Handle(t.Context(), f.job); err != nil {
+		t.Fatal(err)
+	}
+	if n := publications(t, f.s, f.run.ID); n != 2 {
+		t.Errorf("%d publications, want 2: when the run starts and when it is done", n)
+	}
+}
+
+func TestMeasureMergeBase(t *testing.T) {
+	f := newFixture(t, slowerHead)
+	ctx := t.Context()
+	// The base branch moved on after head was branched off base.
+	moved := commitOn(t, f.src, f.base, "NEWS.md")
+	run, err := f.s.CreateRun(ctx, store.CreateRunParams{RepositoryID: f.run.RepositoryID, CommitSHA: f.head, BaseSHA: &moved, PRNumber: new(int32(3))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := f.job
+	job.Payload = []byte(`{"run_id": ` + strconv.FormatInt(run.ID, 10) + `, "merge_base": true}`)
+	if err := f.m.Handle(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	run, err = f.s.GetRun(ctx, run.ID)
+	if err != nil || run.Status != "done" || *run.BaseSHA != f.base {
+		t.Fatalf("run = %+v, %v; want done against the merge base %s", run, err, f.base)
+	}
+	cs, err := f.s.ListComparisons(ctx, run.ID)
+	if err != nil || len(cs) == 0 {
+		t.Fatalf("comparisons: %d, %v", len(cs), err)
+	}
+	if baseRun, err := f.s.GetRun(ctx, cs[0].BaseRunID); err != nil || baseRun.CommitSHA != f.base {
+		t.Errorf("base run = %+v, %v; want the merge base", baseRun, err)
+	}
+
+	// A head already in the base: the merge base is the head itself.
+	ahead := commitOn(t, f.src, f.head, "MORE.md")
+	run, err = f.s.CreateRun(ctx, store.CreateRunParams{RepositoryID: f.run.RepositoryID, CommitSHA: f.head, BaseSHA: &ahead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Payload = []byte(`{"run_id": ` + strconv.FormatInt(run.ID, 10) + `, "merge_base": true}`)
+	if err := f.m.Handle(ctx, job); !errors.Is(err, queue.ErrPermanent) {
+		t.Fatalf("head in the base: err = %v, want a permanent failure", err)
+	}
+	if run, _ = f.s.GetRun(ctx, run.ID); run.Status != "failed" || !strings.Contains(run.Error, "nothing to compare") {
+		t.Errorf("run = %+v", run)
+	}
+}
+
+// recordingSandbox notes, for each command, whether it got the variable
+// BW_TEST_GIT.
+type recordingSandbox struct {
+	Sandbox
+	notes *[]string
+}
+
+func (r recordingSandbox) Exec(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
+	cmd := name
+	if len(args) > 2 && args[0] == "-C" {
+		cmd += " " + args[2]
+	} else if len(args) > 0 {
+		cmd += " " + args[0]
+	}
+	*r.notes = append(*r.notes, fmt.Sprintf("%s %v", cmd, slices.Contains(env, "BW_TEST_GIT=1")))
+	return r.Sandbox.Exec(ctx, dir, env, name, args...)
+}
+
+func TestMeasureGitEnv(t *testing.T) {
+	f := newFixture(t, slowerHead)
+	var notes []string
+	f.m.NewSandbox = func(ctx context.Context, spec sandbox.Spec) (Sandbox, error) {
+		sb, err := newLocalSandbox(ctx, spec)
+		return recordingSandbox{Sandbox: sb, notes: &notes}, err
+	}
+	var asked store.Repository
+	f.m.GitEnv = func(_ context.Context, repo store.Repository) ([]string, error) {
+		asked = repo
+		return []string{"BW_TEST_GIT=1"}, nil
+	}
+	if err := f.m.Handle(t.Context(), f.job); err != nil {
+		t.Fatal(err)
+	}
+	if asked.ID != f.run.RepositoryID {
+		t.Errorf("GitEnv asked for %+v", asked)
+	}
+	for _, n := range notes {
+		withEnv := strings.HasSuffix(n, " true")
+		wantEnv := strings.HasPrefix(n, "git ") && !strings.HasPrefix(n, "git init")
+		if withEnv != wantEnv {
+			t.Errorf("%s: credentials given %v, want %v", n, withEnv, wantEnv)
+		}
+	}
+	if !slices.Contains(notes, "git fetch true") || !slices.Contains(notes, "git worktree true") {
+		t.Errorf("commands = %v", notes)
+	}
+
+	f.m.GitEnv = func(context.Context, store.Repository) ([]string, error) {
+		return nil, queue.Permanent(errors.New("no token"))
+	}
+	run, err := f.s.CreateRun(t.Context(), store.CreateRunParams{RepositoryID: f.run.RepositoryID, CommitSHA: f.head, BaseSHA: &f.base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := f.job
+	job.Payload = []byte(`{"run_id": ` + strconv.FormatInt(run.ID, 10) + `}`)
+	if err := f.m.Handle(t.Context(), job); !errors.Is(err, queue.ErrPermanent) || !strings.Contains(err.Error(), "credentials of o/m") {
+		t.Errorf("err = %v, want a permanent failure about the credentials", err)
+	}
+}
+
+func TestMeasureCancelledRun(t *testing.T) {
+	f := newFixture(t, slowerHead)
+	ctx := t.Context()
+	pr := int32(9)
+	run, err := f.s.CreateRun(ctx, store.CreateRunParams{RepositoryID: f.run.RepositoryID, CommitSHA: f.head, BaseSHA: &f.base, PRNumber: &pr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := f.job
+	job.Payload = []byte(`{"run_id": ` + strconv.FormatInt(run.ID, 10) + `}`)
+	// A newer commit cancels the run while the worker fetches it.
+	f.m.GitEnv = func(context.Context, store.Repository) ([]string, error) {
+		_, err := f.s.CancelRuns(ctx, store.CancelRunsParams{RepositoryID: run.RepositoryID, PRNumber: &pr, Reason: "superseded"})
+		return nil, err
+	}
+	if err := f.m.Handle(ctx, job); err != nil {
+		t.Fatalf("err = %v, want nil: the run was cancelled", err)
+	}
+	if run, _ = f.s.GetRun(ctx, run.ID); run.Status != "cancelled" {
+		t.Errorf("run = %+v, want cancelled", run)
+	}
+	if err := f.m.Handle(ctx, job); err != nil {
+		t.Errorf("Handle of a cancelled run = %v, want nil", err)
 	}
 }

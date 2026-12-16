@@ -3,7 +3,9 @@
 // explains, and stores the results.
 //
 // Configuration comes from environment variables (see internal/config):
-// DATABASE_URL is required. SIGTERM or Ctrl+C stops it gracefully.
+// DATABASE_URL is required. With a GitHub App, it fetches private
+// repositories with a token of the App. SIGTERM or Ctrl+C stops it
+// gracefully.
 package main
 
 import (
@@ -18,6 +20,7 @@ import (
 	"github.com/malo-42/benchwatch/internal/bench"
 	"github.com/malo-42/benchwatch/internal/config"
 	"github.com/malo-42/benchwatch/internal/explain"
+	"github.com/malo-42/benchwatch/internal/github"
 	"github.com/malo-42/benchwatch/internal/queue"
 	"github.com/malo-42/benchwatch/internal/sandbox"
 	"github.com/malo-42/benchwatch/internal/store"
@@ -81,6 +84,13 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 		Limits:      limits,
 		Timeout:     cfg.Timeout,
 		Logger:      log,
+	}
+	var app *github.App
+	if cfg.GitHub.Enabled() {
+		app = &github.App{ClientID: cfg.GitHub.ClientID, Key: cfg.GitHub.PrivateKey, BaseURL: cfg.GitHub.APIURL}
+	}
+	if cfg.GitAuth() {
+		m.GitEnv = appGitEnv(app, cfg.GitHub.WebURL)
 	}
 	pool := &queue.Pool{
 		Queue:   queue.New(st.Queries, cfg.ID),
