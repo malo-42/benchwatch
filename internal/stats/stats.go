@@ -33,12 +33,12 @@ var (
 )
 
 // validate checks a series in the documented order: empty, too short, too
-// long, then invalid values. min is the minimum accepted length.
-func validate(values []float64, min int) error {
+// long, then invalid values. minLen is the minimum accepted length.
+func validate(values []float64, minLen int) error {
 	switch {
 	case len(values) == 0:
 		return ErrNoSamples
-	case len(values) < min:
+	case len(values) < minLen:
 		return ErrTooFewSamples
 	case len(values) > MaxSamples:
 		return ErrTooManySamples
