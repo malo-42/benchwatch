@@ -1,0 +1,1 @@
+This file proves that Run starts the binary in the package directory.

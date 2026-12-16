@@ -14,10 +14,10 @@ benchwatch runs the benchmarks of both versions, decides with a real statistical
 
 | Package | What it does |
 | --- | --- |
-| `internal/bench` | Parses `go test -bench` output into typed results and groups them into series per benchmark. |
+| `internal/bench` | Compiles test binaries once (`go test -c`), runs them with a guaranteed timeout, parses `go test -bench` output into typed results and groups them into series per benchmark. |
 | `internal/stats` | Summarizes a series by its median and an exact confidence interval, and compares two series with an exact Mann-Whitney U test. Results match `benchstat` digit for digit. |
 
-See [docs/statistics.md](docs/statistics.md) for how a regression is decided.
+See [docs/statistics.md](docs/statistics.md) for how a regression is decided, and [docs/running-benchmarks.md](docs/running-benchmarks.md) for how benchmarks are run.
 
 ## Development
 
@@ -26,6 +26,13 @@ Requirements: Go (see `go.mod`), `make`, and [golangci-lint](https://golangci-li
 ```sh
 make help    # list targets
 make check   # go vet, golangci-lint and go test -race
+```
+
+Tests that run the `go` command are skipped with `go test -short`. To also run the benchmarks of a real project, point `BW_REAL_MODULE` at a clone:
+
+```sh
+git clone https://github.com/google/uuid /tmp/uuid
+BW_REAL_MODULE=/tmp/uuid go test -run '^TestRealProject$' -v ./internal/bench/
 ```
 
 Architecture and design decisions live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/adr](docs/adr).
