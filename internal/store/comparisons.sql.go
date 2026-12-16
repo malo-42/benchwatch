@@ -171,3 +171,52 @@ func (q *Queries) ListFindings(ctx context.Context, comparisonID int64) ([]Findi
 	}
 	return items, nil
 }
+
+const listRunComparisons = `-- name: ListRunComparisons :many
+SELECT comparisons.id, comparisons.head_run_id, comparisons.base_run_id, comparisons.package, comparisons.benchmark, comparisons.unit, comparisons.base_median, comparisons.head_median, comparisons.delta_pct, comparisons.p_value, comparisons.verdict, comparisons.created_at,
+       (SELECT count(*) FROM findings f WHERE f.comparison_id = comparisons.id)::integer AS findings
+FROM comparisons
+WHERE comparisons.head_run_id = $1
+ORDER BY comparisons.verdict <> 'regression', comparisons.package, comparisons.benchmark, comparisons.unit
+`
+
+type ListRunComparisonsRow struct {
+	Comparison Comparison `json:"comparison"`
+	Findings   int32      `json:"findings"`
+}
+
+// ListRunComparisons is ListComparisons with the number of probable causes
+// of each comparison.
+func (q *Queries) ListRunComparisons(ctx context.Context, headRunID int64) ([]ListRunComparisonsRow, error) {
+	rows, err := q.db.Query(ctx, listRunComparisons, headRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunComparisonsRow{}
+	for rows.Next() {
+		var i ListRunComparisonsRow
+		if err := rows.Scan(
+			&i.Comparison.ID,
+			&i.Comparison.HeadRunID,
+			&i.Comparison.BaseRunID,
+			&i.Comparison.Package,
+			&i.Comparison.Benchmark,
+			&i.Comparison.Unit,
+			&i.Comparison.BaseMedian,
+			&i.Comparison.HeadMedian,
+			&i.Comparison.DeltaPct,
+			&i.Comparison.PValue,
+			&i.Comparison.Verdict,
+			&i.Comparison.CreatedAt,
+			&i.Findings,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

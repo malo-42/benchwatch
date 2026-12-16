@@ -24,3 +24,12 @@ VALUES (@comparison_id, @kind, @file, @line, @function, @detail, @score);
 SELECT * FROM findings
 WHERE comparison_id = @comparison_id
 ORDER BY score DESC, id;
+
+-- name: ListRunComparisons :many
+-- ListRunComparisons is ListComparisons with the number of probable causes
+-- of each comparison.
+SELECT sqlc.embed(comparisons),
+       (SELECT count(*) FROM findings f WHERE f.comparison_id = comparisons.id)::integer AS findings
+FROM comparisons
+WHERE comparisons.head_run_id = @head_run_id
+ORDER BY comparisons.verdict <> 'regression', comparisons.package, comparisons.benchmark, comparisons.unit;

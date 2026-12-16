@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/malo-42/benchwatch/migrations"
@@ -44,6 +47,26 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	return &Store{Queries: New(pool), pool: pool}, nil
+}
+
+// Unreachable reports whether err means that the database could not be
+// reached: refused or lost connection, or a connection rejected by the
+// server. Other errors are errors of a query. A server answers "try again
+// later" to the first kind, and "internal error" to the second.
+func Unreachable(err error) bool {
+	if errors.Is(err, ErrUnavailable) {
+		return true
+	}
+	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[net.Error](err); ok {
+		return true
+	}
+	return errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // Close closes every connection of the pool, waiting for the ones in use.

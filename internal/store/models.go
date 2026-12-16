@@ -61,6 +61,13 @@ type Repository struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+type RepositoryAccess struct {
+	UserID       int64     `json:"user_id"`
+	RepositoryID int64     `json:"repository_id"`
+	Permission   string    `json:"permission"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
 type Run struct {
 	ID           int64      `json:"id"`
 	RepositoryID int64      `json:"repository_id"`
@@ -83,4 +90,21 @@ type Sample struct {
 	NsPerOp     float64  `json:"ns_per_op"`
 	BytesPerOp  *float64 `json:"bytes_per_op"`
 	AllocsPerOp *float64 `json:"allocs_per_op"`
+}
+
+type Session struct {
+	TokenHash []byte    `json:"token_hash"`
+	UserID    int64     `json:"user_id"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type User struct {
+	ID        int64     `json:"id"`
+	GitHubID  int64     `json:"github_id"`
+	Login     string    `json:"login"`
+	Name      string    `json:"name"`
+	AvatarURL string    `json:"avatar_url"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
