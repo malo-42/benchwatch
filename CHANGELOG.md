@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The GitHub Action is named `Go benchmark regression check (benchwatch)`, a name that the GitHub Marketplace accepts: `benchwatch` is the login of a GitHub organization, so the Marketplace refused it. Workflows still use `malo-42/benchwatch@v1`.
 - The README is written for the users of `bw`: a quick start for newcomers to Go benchmarks, the `PATH` of `go install` and how to read the report. What only contributors need moved to `CONTRIBUTING.md`.
 
+### Fixed
+
+- The links of the release notes to the files of the repository, like `docs/deploy.md`, pointed under the page of the release and gave a 404. `scripts/dist.sh` now links the files at the tag of the release.
+
 ## [1.0.1] - 2026-12-16
 
 Fixes for the setup of a development machine and for the GitHub workflows, which could not publish 1.0.0. The code of `bw`, the API and the worker does not change.

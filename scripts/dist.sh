@@ -38,6 +38,10 @@ notes=$(awk -v head="## [${version#v}]" '
 	found
 ' CHANGELOG.md)
 [ -n "${notes//[[:space:]]/}" ] || die "CHANGELOG.md has no section [${version#v}]"
+repository=${GITHUB_REPOSITORY:-${module#github.com/}}
+# A relative link of CHANGELOG.md, like docs/release.md, would point under
+# the page of the release: link the file of the repository at this tag.
+notes=$(sed -E "s#\]\(([A-Za-z0-9._][^):]*)\)#](https://github.com/$repository/blob/$version/\1)#g" <<<"$notes")
 
 rm -rf "$out"
 mkdir -p "$out"
@@ -59,7 +63,6 @@ for platform in $platforms; do
 done
 (cd "$out" && sha256sum -- *.tar.gz >checksums.txt)
 
-repository=${GITHUB_REPOSITORY:-${module#github.com/}}
 cat >"$out/notes.md" <<EOF
 $notes
 
