@@ -1,0 +1,1652 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "benchwatch API",
+    "version": "0.3.0-dev",
+    "description": "The REST API of benchwatch: repositories, benchmark histories, runs with their verdicts and probable causes, and settings. Every request under /api needs the session cookie, except this document. Errors always have the Error shape. Lists are paginated with opaque cursors.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The server that serves this document"
+    }
+  ],
+  "security": [
+    {
+      "session": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "health",
+      "description": "Probes for orchestrators and load balancers."
+    },
+    {
+      "name": "meta",
+      "description": "About the API itself."
+    },
+    {
+      "name": "session",
+      "description": "The signed-in user."
+    },
+    {
+      "name": "repos",
+      "description": "Repositories and their settings."
+    },
+    {
+      "name": "benchmarks",
+      "description": "Benchmarks and their history on a repository."
+    },
+    {
+      "name": "runs",
+      "description": "Measurements of a commit against a base, with verdicts and probable causes."
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "healthz",
+        "summary": "Liveness: the process answers",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Alive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "readyz",
+        "summary": "Readiness: the database answers within 2 seconds",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "description": "The database is unreachable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "summary": "This description of the API",
+        "tags": [
+          "meta"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/me": {
+      "get": {
+        "operationId": "getMe",
+        "summary": "The signed-in user",
+        "tags": [
+          "session"
+        ],
+        "responses": {
+          "200": {
+            "description": "The user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/logout": {
+      "post": {
+        "operationId": "logout",
+        "summary": "End the session and delete its cookie",
+        "tags": [
+          "session"
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/repos": {
+      "get": {
+        "operationId": "listRepos",
+        "summary": "Repositories the user can see",
+        "tags": [
+          "repos"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit30"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of repositories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/repos/{id}": {
+      "get": {
+        "operationId": "getRepo",
+        "summary": "One repository",
+        "tags": [
+          "repos"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RepoID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/repos/{id}/settings": {
+      "patch": {
+        "operationId": "updateSettings",
+        "summary": "Change the settings of a repository (admin)",
+        "tags": [
+          "repos"
+        ],
+        "description": "Applies a JSON merge patch (RFC 7396). The result is validated as a whole: an invalid value changes nothing.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RepoID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The repository with its new settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMedia"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/repos/{id}/benchmarks": {
+      "get": {
+        "operationId": "listBenchmarks",
+        "summary": "Benchmarks of a repository with their latest measurement",
+        "tags": [
+          "benchmarks"
+        ],
+        "description": "The history of a repository is made of its finished runs that are not the head of a pull request: base commits, pushes to the default branch, and runs requested without a pull request number.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RepoID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every benchmark",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/repos/{id}/benchmarks/{name}/history": {
+      "get": {
+        "operationId": "benchmarkHistory",
+        "summary": "History of one benchmark",
+        "tags": [
+          "benchmarks"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RepoID"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The benchmark, as listed by listBenchmarks; a / in the name is sent as %2F.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "Encode%2Fjson-8"
+          },
+          {
+            "name": "package",
+            "in": "query",
+            "required": false,
+            "description": "The package of the benchmark; required when several packages have a benchmark of this name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit100"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of measurements, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/repos/{id}/runs": {
+      "get": {
+        "operationId": "listRuns",
+        "summary": "Runs of a repository",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RepoID"
+          },
+          {
+            "$ref": "#/components/parameters/Limit30"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of runs, the most recent first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRun",
+        "summary": "Measure a commit against a base (write)",
+        "tags": [
+          "runs"
+        ],
+        "description": "Creates the run and its measure job in one transaction.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RepoID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRun"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The run is queued; a worker will measure it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "/api/runs/{id} of the new run",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMedia"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/runs/{id}": {
+      "get": {
+        "operationId": "getRun",
+        "summary": "A run with its verdicts",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/comparisons/{id}": {
+      "get": {
+        "operationId": "getComparison",
+        "summary": "A comparison with its probable causes",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comparison",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "bw_session",
+        "description": "Session cookie, HttpOnly, set when the user signs in with GitHub."
+      }
+    },
+    "parameters": {
+      "RepoID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Repository ID.",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "The next_cursor of the previous page, as is.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Limit30": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "Items per page.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 30
+        }
+      },
+      "Limit100": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "Items per page.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 100
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed request, parameter or cursor (bad_request)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "No valid session (unauthorized)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Not allowed with this permission, or a cross-origin request (forbidden)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such resource, or one the user cannot see (not_found)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "The method is not allowed on this path; see the Allow header (method_not_allowed)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Allow": {
+            "description": "Allowed methods",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TooLarge": {
+        "description": "The body is larger than 64 KiB (payload_too_large)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "UnsupportedMedia": {
+        "description": "The body is not sent as JSON (unsupported_media_type)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Invalid": {
+        "description": "Invalid values, listed in details (invalid_request)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Too many requests from this client (rate_limited)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Unexpected error; report its request_id (internal)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The database is unreachable or the request took longer than 10 seconds (unavailable)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "bad_request",
+                  "unauthorized",
+                  "forbidden",
+                  "not_found",
+                  "method_not_allowed",
+                  "payload_too_large",
+                  "unsupported_media_type",
+                  "invalid_request",
+                  "rate_limited",
+                  "internal",
+                  "unavailable"
+                ],
+                "description": "Stable, machine-readable code."
+              },
+              "message": {
+                "type": "string",
+                "description": "For humans; may change."
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Also in the X-Request-ID header and in the server logs."
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                },
+                "description": "Present with invalid_request: one entry per invalid field."
+              }
+            }
+          }
+        },
+        "example": {
+          "error": {
+            "code": "not_found",
+            "message": "run 12 not found",
+            "request_id": "WZ5LXQAQ3LJ6CMSTJ2CYRS5N4A"
+          }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": [
+          "field",
+          "message"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": [
+          "id",
+          "login",
+          "name",
+          "avatar_url"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "login": {
+            "type": "string",
+            "description": "GitHub login."
+          },
+          "name": {
+            "type": "string"
+          },
+          "avatar_url": {
+            "type": "string"
+          }
+        }
+      },
+      "Settings": {
+        "type": "object",
+        "description": "Measurement settings, with the defaults of benchwatch filled in.",
+        "required": [
+          "threshold",
+          "alpha",
+          "count",
+          "bench",
+          "packages"
+        ],
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "description": "Minimum change, in %, to report a regression or an improvement. Default 5."
+          },
+          "alpha": {
+            "type": "number",
+            "description": "Significance level of the Mann-Whitney test. Default 0.05."
+          },
+          "count": {
+            "type": "integer",
+            "description": "Alternating rounds per version. Default 10."
+          },
+          "bench": {
+            "type": "string",
+            "description": "Regular expression selecting the benchmarks; empty: all."
+          },
+          "packages": {
+            "type": "string",
+            "description": "Package pattern. Default ./..."
+          }
+        }
+      },
+      "SettingsPatch": {
+        "type": "object",
+        "description": "A JSON merge patch (RFC 7396): a field set to a value changes, a field set to null or 0 goes back to the default, a missing field stays.",
+        "additionalProperties": false,
+        "properties": {
+          "threshold": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "alpha": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 0.5
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "0 (default) or between 4 and 100."
+          },
+          "bench": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A regular expression (RE2 syntax)."
+          },
+          "packages": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A package pattern, like ./internal/...; it cannot start with - or contain spaces."
+          }
+        },
+        "example": {
+          "threshold": 3,
+          "bench": "^BenchmarkParse"
+        }
+      },
+      "Repo": {
+        "type": "object",
+        "required": [
+          "id",
+          "owner",
+          "name",
+          "full_name",
+          "default_branch",
+          "permission",
+          "settings",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "owner/name"
+          },
+          "default_branch": {
+            "type": "string"
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write",
+              "admin"
+            ],
+            "description": "read: see the results; write: request runs; admin: change the settings."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RepoPage": {
+        "type": "object",
+        "description": "Repositories sorted by owner and name.",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Repo"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass it as the cursor parameter to get the next page; null on the last page."
+          }
+        }
+      },
+      "Medians": {
+        "type": "object",
+        "description": "Medians of the samples of one measurement; a unit that was not measured is null.",
+        "required": [
+          "samples",
+          "ns_per_op",
+          "bytes_per_op",
+          "allocs_per_op"
+        ],
+        "properties": {
+          "samples": {
+            "type": "integer"
+          },
+          "ns_per_op": {
+            "type": "number"
+          },
+          "bytes_per_op": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "allocs_per_op": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "Benchmark": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Medians"
+          },
+          {
+            "type": "object",
+            "required": [
+              "package",
+              "name",
+              "run_id",
+              "commit_sha",
+              "measured_at"
+            ],
+            "properties": {
+              "package": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "description": "As go test prints it, without Benchmark: ParseKV-4, Encode/json-8."
+              },
+              "run_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "commit_sha": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                "description": "A full commit hash, SHA-1 or SHA-256."
+              },
+              "measured_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ],
+        "description": "A benchmark with its latest measurement on the history of the repository."
+      },
+      "BenchmarkPage": {
+        "type": "object",
+        "description": "Every benchmark of the repository, sorted by package and name; there is no next page.",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Benchmark"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass it as the cursor parameter to get the next page; null on the last page."
+          }
+        }
+      },
+      "Point": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Medians"
+          },
+          {
+            "type": "object",
+            "required": [
+              "run_id",
+              "commit_sha",
+              "measured_at"
+            ],
+            "properties": {
+              "run_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "commit_sha": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+                "description": "A full commit hash, SHA-1 or SHA-256."
+              },
+              "measured_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
+      "History": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Measurements, newest first.",
+            "required": [
+              "items",
+              "next_cursor"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Point"
+                }
+              },
+              "next_cursor": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Pass it as the cursor parameter to get the next page; null on the last page."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "package",
+              "name"
+            ],
+            "properties": {
+              "package": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "Run": {
+        "type": "object",
+        "required": [
+          "id",
+          "repository_id",
+          "commit_sha",
+          "base_sha",
+          "pr_number",
+          "status",
+          "go_version",
+          "error",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repository_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "commit_sha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+            "description": "A full commit hash, SHA-1 or SHA-256."
+          },
+          "base_sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+          },
+          "pr_number": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ]
+          },
+          "go_version": {
+            "type": "string",
+            "description": "Like go1.27.4, once the run started."
+          },
+          "error": {
+            "type": "string",
+            "description": "Why a failed run failed, with the end of the compiler or test output."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "RunPage": {
+        "type": "object",
+        "description": "Runs, the most recent first.",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass it as the cursor parameter to get the next page; null on the last page."
+          }
+        }
+      },
+      "RunDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Run"
+          },
+          {
+            "type": "object",
+            "required": [
+              "base_run_id",
+              "summary",
+              "comparisons"
+            ],
+            "properties": {
+              "base_run_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "The run of the base commit, once measured."
+              },
+              "summary": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "description": "Number of comparisons per verdict.",
+                "example": {
+                  "regression": 1,
+                  "~": 5
+                }
+              },
+              "comparisons": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Comparison"
+                },
+                "description": "Regressions first, then by package, benchmark and unit."
+              }
+            }
+          }
+        ]
+      },
+      "Comparison": {
+        "type": "object",
+        "required": [
+          "id",
+          "head_run_id",
+          "base_run_id",
+          "package",
+          "benchmark",
+          "unit",
+          "base_median",
+          "head_median",
+          "delta_pct",
+          "p_value",
+          "verdict",
+          "findings_count"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "head_run_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "base_run_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "package": {
+            "type": "string"
+          },
+          "benchmark": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "ns/op",
+              "B/op",
+              "allocs/op"
+            ]
+          },
+          "base_median": {
+            "type": "number"
+          },
+          "head_median": {
+            "type": "number"
+          },
+          "delta_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Change of the median, in %; null when it cannot be computed."
+          },
+          "p_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "p-value of the Mann-Whitney test."
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "regression",
+              "improvement",
+              "negligible",
+              "~",
+              "?",
+              "modified"
+            ],
+            "description": "~: no significant change; ?: could not be tested; modified: the benchmark itself changed."
+          },
+          "findings_count": {
+            "type": "integer",
+            "description": "Number of probable causes."
+          }
+        }
+      },
+      "ComparisonDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Comparison"
+          },
+          {
+            "type": "object",
+            "required": [
+              "findings"
+            ],
+            "properties": {
+              "findings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Finding"
+                },
+                "description": "Probable causes, the most likely first."
+              }
+            }
+          }
+        ]
+      },
+      "Finding": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "file",
+          "line",
+          "function",
+          "detail",
+          "score"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "compiler",
+              "profile"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "Empty for a profile finding."
+          },
+          "line": {
+            "type": "integer",
+            "description": "0 for a profile finding."
+          },
+          "function": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "example": "UUID.String: string(buf[:]) escapes to heap"
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "CreateRun": {
+        "type": "object",
+        "required": [
+          "commit_sha",
+          "base_sha"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+            "description": "A full commit hash, SHA-1 or SHA-256."
+          },
+          "base_sha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+            "description": "A full commit hash, SHA-1 or SHA-256."
+          },
+          "pr_number": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "example": {
+          "commit_sha": "6c85c6ecc7ad68ebf018cb152c8731e23df3fd16",
+          "base_sha": "2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unavailable"
+            ]
+          },
+          "database": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unreachable"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
