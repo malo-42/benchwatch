@@ -28,6 +28,8 @@ benchwatch follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). A
    git push origin v1.1.0
    ```
 
+4. Once the Release workflow is green, publish the release on the GitHub Marketplace ([below](#the-github-marketplace)).
+
 ## What the Release workflow does
 
 [.github/workflows/release.yml](../.github/workflows/release.yml) runs for each tag `v*.*.*`:
@@ -59,6 +61,20 @@ gh run rerun <run id>
 The jobs run again with the workflow and the code of the tag. Re-running every job is safe: pushing the same images again changes nothing, and the release is only created once both images are pushed. When the fix needs a commit, do not move the tag: release a patch version, such as `v1.1.1`, with the steps above.
 
 At the first release, GitHub creates the two packages of the images. If they are private, anyone who pulls them must sign in: make them public under **Package settings**, **Change visibility**.
+
+### The GitHub Marketplace
+
+The action is listed on the GitHub Marketplace as [Go benchmark regression check (benchwatch)](https://github.com/marketplace/actions/go-benchmark-regression-check-benchwatch), the `name` of [action.yml](../action.yml). That name must stay unique on GitHub: no other action, and no user or organization, may have it.
+
+GitHub has no API to publish a release on the Marketplace, so it is the one step done by hand, on the release that the workflow created. Never draft a release by hand for a version tag: `gh release create` in the workflow would then fail, because the release would already exist.
+
+1. Open the release on GitHub: **Releases**, then the version, such as `v1.1.0`.
+2. Click **Edit** (the pencil at the top right).
+3. Under **Release Action**, tick **Publish this Action to the GitHub Marketplace**. The check of `action.yml` must say that everything looks good.
+4. The first time, pick the categories: **Continuous integration** first, then **Testing**.
+5. Change nothing else, the tag, title, notes and files included, and click **Update release**.
+
+Each release is published on the Marketplace on its own: repeat these steps for each version that the Marketplace should show. Publishing needs two-factor authentication on the account, and the GitHub Marketplace Developer Agreement accepted once.
 
 ## Checking a release locally
 
