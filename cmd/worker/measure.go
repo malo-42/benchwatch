@@ -155,9 +155,10 @@ func (m *Measurer) prepareRun(ctx context.Context, id int64) (store.Run, error) 
 
 // side is one version of a job.
 type side struct {
-	name string // base or head
-	sha  string
-	dir  string // module directory
+	name      string // base or head
+	sha       string
+	dir       string     // module directory
+	committed *time.Time // date of the commit, read by prepare; nil if unknown
 }
 
 // measure does the work of a run that is queued. With mergeBase, the base
@@ -196,7 +197,7 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, l
 	}
 	started := time.Now()
 	err = m.Store.Tx(ctx, func(q *store.Queries) error {
-		_, err := q.StartRun(ctx, store.StartRunParams{ID: run.ID, GoVersion: goVersion, BaseSHA: &sides[0].sha})
+		_, err := q.StartRun(ctx, store.StartRunParams{ID: run.ID, GoVersion: goVersion, BaseSHA: &sides[0].sha, CommittedAt: sides[1].committed})
 		if errors.Is(err, store.ErrNotFound) {
 			return errNoWork // cancelled by a newer commit in the meantime
 		}
@@ -218,7 +219,7 @@ func (m *Measurer) measure(ctx context.Context, run store.Run, mergeBase bool, l
 	if err != nil {
 		return err
 	}
-	return m.save(ctx, run, repo, sides[0].sha, goVersion, started, res)
+	return m.save(ctx, run, repo, sides[0], goVersion, started, res)
 }
 
 // progress announces the phase of the measurement of run to the dashboard
@@ -291,9 +292,19 @@ func (m *Measurer) prepare(ctx context.Context, sb Sandbox, repo store.Repositor
 	if sides[0].sha == sides[1].sha {
 		return "", queue.Permanent(fmt.Errorf("nothing to compare: the base is the commit %s itself", sides[1].sha))
 	}
-	for _, s := range sides {
+	for i, s := range sides {
 		if _, err := git("worktree", "add", "--quiet", "--detach", s.dir, s.sha); err != nil {
 			return "", err
+		}
+		// The date of the commit orders the history of the benchmarks. A
+		// date that cannot be read only leaves the run in the order of
+		// its measurement.
+		if out, err := git("show", "--no-patch", "--format=%cI", s.sha); err != nil {
+			log.Warn("commit date not read", "commit", s.sha, "err", err)
+		} else if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err != nil {
+			log.Warn("commit date not read", "commit", s.sha, "err", err)
+		} else {
+			sides[i].committed = &t
 		}
 		if _, err := os.Stat(filepath.Join(s.dir, "go.mod")); err != nil {
 			return "", queue.Permanent(fmt.Errorf("%s (%s) is not a Go module: no go.mod at the root", s.name, s.sha))
@@ -427,10 +438,10 @@ func (m *Measurer) markModified(ctx context.Context, runner Runner, sides []side
 // save stores the base run, the samples of both runs, the comparisons with
 // their causes, marks the run done and enqueues its publication, in one
 // transaction.
-func (m *Measurer) save(ctx context.Context, run store.Run, repo store.Repository, baseSHA, goVersion string, started time.Time, res result) error {
+func (m *Measurer) save(ctx context.Context, run store.Run, repo store.Repository, base side, goVersion string, started time.Time, res result) error {
 	return m.Store.Tx(ctx, func(q *store.Queries) error {
 		baseRun, err := q.RecordRun(ctx, store.RecordRunParams{
-			RepositoryID: repo.ID, CommitSHA: baseSHA, GoVersion: goVersion, StartedAt: &started,
+			RepositoryID: repo.ID, CommitSHA: base.sha, GoVersion: goVersion, StartedAt: &started, CommittedAt: base.committed,
 		})
 		if err != nil {
 			return err

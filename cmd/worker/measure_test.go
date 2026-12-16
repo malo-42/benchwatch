@@ -234,6 +234,12 @@ func TestMeasure(t *testing.T) {
 	if err != nil || baseRun.Status != "done" || baseRun.CommitSHA != *run.BaseSHA {
 		t.Errorf("base run = %+v, %v", baseRun, err)
 	}
+	// Both runs know the date of their commit, for the history.
+	head, err := f.s.GetRun(ctx, run.ID)
+	if err != nil || head.CommittedAt == nil || baseRun.CommittedAt == nil ||
+		head.CommittedAt.Before(*baseRun.CommittedAt) || time.Since(*head.CommittedAt) > time.Hour {
+		t.Errorf("commit dates: head %v, base %v, %v", head.CommittedAt, baseRun.CommittedAt, err)
+	}
 	for _, id := range []int64{run.ID, baseRunID} {
 		samples, err := f.s.ListSamples(ctx, id)
 		if err != nil || len(samples) != 8 || samples[3].Iteration != 3 || samples[0].AllocsPerOp == nil {
