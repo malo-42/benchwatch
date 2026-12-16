@@ -57,6 +57,17 @@ $ bw compiler
 3 decision(s) changed
 ```
 
+`bw profile -bench <name> [base] [head]` profiles one benchmark in both versions and shows which functions take a larger share of the CPU time and of the allocations:
+
+```console
+$ bw profile -bench ParseKV
+…
+allocated objects · own share of each function
+FUNCTION                BASE    HEAD    DELTA
+strings.genSplit        33.3 %  71.4 %  +38.1 pts
+example.com/kv.ParseKV  66.7 %  28.6 %  -38.1 pts
+```
+
 Each version is extracted into a temporary directory (`git worktree` for a commit, a copy for the current files). Your working directory is never modified, and temporary directories are always removed, even on error or Ctrl+C.
 
 | Option | Default | Meaning |
@@ -81,10 +92,10 @@ Exit codes: `0` no regression, `1` at least one regression (handy to fail a CI j
 | --- | --- |
 | `internal/workspace` | Resolves versions with Git and extracts them into temporary directories. |
 | `internal/bench` | Compiles test binaries once (`go test -c`), runs base and head alternately with a guaranteed timeout, parses the results and computes verdicts. |
-| `internal/explain` | Reads the escape analysis and inlining decisions of the compiler and finds the ones that changed. |
+| `internal/explain` | Reads the escape analysis and inlining decisions of the compiler, and CPU and memory profiles, and finds what changed. |
 | `internal/stats` | Medians, exact confidence intervals and an exact Mann-Whitney U test. Results match `benchstat` digit for digit. |
 
-More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
+More details: [docs/statistics.md](docs/statistics.md), [docs/running-benchmarks.md](docs/running-benchmarks.md), [docs/compiler-decisions.md](docs/compiler-decisions.md), [docs/profiles.md](docs/profiles.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [design decisions](docs/adr).
 
 ## Development
 
